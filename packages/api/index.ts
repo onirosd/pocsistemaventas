@@ -12,7 +12,7 @@ export interface Mesa {
 }
 
 export interface Plano { mesas: Mesa[]; ahora: string }
-export interface Resultado { mesa: Mesa; ahora: string; reserva: string | null }
+export interface Resultado { mesa: Mesa; ahora: string; reserva: string | null; vence: string | null }
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY

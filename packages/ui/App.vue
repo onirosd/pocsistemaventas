@@ -17,6 +17,15 @@ const errores: Record<string, string> = {
   RETENCION_VENCIDA: 'La selección venció. Puedes volver a seleccionar la mesa.',
   DATOS_INVALIDOS: 'Revisa la fecha, los datos de contacto y la capacidad.',
   ACCESO_DENEGADO: 'La cuenta no tiene acceso de personal.',
+  HORARIO_NO_DISPONIBLE: 'La mesa ya no está disponible en ese horario. Elige otra mesa u otro horario.',
+}
+
+function proximoHorario() {
+  const intervalo = 15 * 60 * 1000
+  const siguiente = new Date((Math.floor(Date.now() / intervalo) + 1) * intervalo)
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short',
+  }).format(siguiente).replace(' ', 'T')
 }
 
 export default defineComponent({
@@ -25,10 +34,11 @@ export default defineComponent({
     return {
       mesas: {} as Record<number, Mesa>, elegida: 0, reloj: Date.now(), desfase: 0,
       conectado: false, generacion: 0, canal: null as RealtimeChannel | null, timer: 0,
+      revisionPlano: 0, actualizandoHorario: false, consultaPeriodica: 0,
       ocupado: false, error: '', confirmacion: '', estadoTexto,
       retencion: null as { mesa: number; clave: string; vence: string } | null,
       pendiente: null as { comando: string; parametros: Record<string, unknown> } | null,
-      nombre: '', telefono: '', fecha: '', personas: 1,
+      nombre: '', telefono: '', fecha: proximoHorario(), personas: 1,
       email: '', clavePersonal: '', personal: false, planoPublico: false,
       pedido: null as Pedido | null, productos: [] as Producto[], cantidades: {} as Record<number, number | string>,
       dia: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Lima', dateStyle: 'short' }).format(new Date()),
@@ -48,6 +58,18 @@ export default defineComponent({
     requiereAcceso() { return this.staffMode && !this.personal && !this.planoPublico },
     mesa() { return this.mesas[this.elegida] },
     mesasLibres() { return Object.values(this.mesas).filter(mesa => this.estado(mesa) === 'libre').length },
+    inicioReserva() {
+      const inicio = new Date(`${this.fecha}:00-05:00`)
+      return Number.isFinite(inicio.getTime()) ? inicio.toISOString() : null
+    },
+    horarioValido(): boolean {
+      return this.staffMode || Boolean(this.inicioReserva && Date.parse(this.inicioReserva) > this.reloj + this.desfase)
+    },
+    intervaloReserva(): string {
+      if (!this.inicioReserva) return ''
+      const fin = new Date(Date.parse(this.inicioReserva) + 3600000).toISOString()
+      return `${this.horaReserva(this.inicioReserva)}–${this.horaReserva(fin)}`
+    },
     segundos() {
       if (!this.retencion) return 0
       return Math.max(0, Math.ceil((Date.parse(this.retencion.vence) - this.reloj - this.desfase) / 1000))
@@ -56,6 +78,9 @@ export default defineComponent({
   },
   async mounted() {
     this.timer = window.setInterval(() => { this.reloj = Date.now() }, 250)
+    this.consultaPeriodica = window.setInterval(() => {
+      if (this.conectado) void this.sincronizarPlano()
+    }, 15000)
     window.addEventListener('offline', this.desconectar)
     window.addEventListener('online', this.conectar)
     if (this.staffMode && supabase) this.personal = Boolean((await supabase.auth.getSession()).data.session)
@@ -63,6 +88,7 @@ export default defineComponent({
   },
   beforeUnmount() {
     window.clearInterval(this.timer)
+    window.clearInterval(this.consultaPeriodica)
     window.removeEventListener('offline', this.desconectar)
     window.removeEventListener('online', this.conectar)
     this.desconectar()
@@ -73,38 +99,43 @@ export default defineComponent({
       return mesa.estado === 'libre' && mesa.vence && Date.parse(mesa.vence) > this.reloj + this.desfase
         ? 'seleccion' : mesa.estado
     },
-    aplicar(mesa: Mesa) {
-      if ((this.mesas[mesa.numero]?.version ?? -1) < mesa.version) this.mesas[mesa.numero] = mesa
-    },
     desconectar() { this.generacion++; this.conectado = false },
+    async sincronizarPlano() {
+      const revision = ++this.revisionPlano
+      const generacion = this.generacion
+      const inicio = Date.now()
+      try {
+        const plano = await rpc<Plano>('obtener_plano_horario', { p_fecha: this.staffMode ? null : this.inicioReserva })
+        if (generacion !== this.generacion || revision !== this.revisionPlano) return
+        this.desfase = Date.parse(plano.ahora) - (inicio + Date.now()) / 2
+        this.mesas = Object.fromEntries(plano.mesas.map(mesa => [mesa.numero, mesa]))
+        this.conectado = true
+        this.actualizandoHorario = false
+      } catch (error) {
+        if (generacion !== this.generacion || revision !== this.revisionPlano) return
+        this.error = String(error)
+      }
+    },
+    cambiarHorario() {
+      this.actualizandoHorario = true
+      this.mesas = {}
+      this.elegida = 0
+      this.confirmacion = ''
+      this.error = ''
+      if (this.conectado) void this.sincronizarPlano()
+    },
     conectar() {
       if (!supabase) { this.error = 'Configura la URL y la clave publicable de Supabase.'; return }
       if (this.canal) void supabase.removeChannel(this.canal)
       this.desconectar()
       const canal = markRaw(supabase.channel(`plano-${crypto.randomUUID()}`))
       this.canal = canal
-      let cola: Mesa[] = []
-      canal.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mesas' }, ({ new: mesa }) => {
-        if (this.canal !== canal) return
-        if (this.conectado) this.aplicar(mesa as Mesa)
-        else cola.push(mesa as Mesa)
-      }).subscribe(async (estado) => {
+      canal.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mesas' }, () => {
+        if (this.canal === canal) void this.sincronizarPlano()
+      }).subscribe((estado) => {
         if (this.canal !== canal) return
         this.desconectar()
-        if (estado !== 'SUBSCRIBED') return
-        const generacion = this.generacion
-        const inicio = Date.now()
-        try {
-          const plano = await rpc<Plano>('obtener_plano')
-          if (generacion !== this.generacion) return
-          this.desfase = Date.parse(plano.ahora) - (inicio + Date.now()) / 2
-          plano.mesas.forEach(this.aplicar)
-          cola.forEach(this.aplicar)
-          cola = []
-          this.conectado = true
-        } catch (error) {
-          if (generacion === this.generacion) this.error = String(error)
-        }
+        if (estado === 'SUBSCRIBED') void this.sincronizarPlano()
       })
     },
     elegir(mesa: Mesa) {
@@ -123,7 +154,7 @@ export default defineComponent({
       catch (error) { this.error = errores[(error as Error).message] ?? (error as Error).message }
     },
     horaReserva(fecha: string) {
-      return new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', timeStyle: 'short' }).format(new Date(fecha))
+      return new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', timeStyle: 'short', hourCycle: 'h23' }).format(new Date(fecha))
     },
     async cargarPedido() {
       const mesa = this.mesa
@@ -202,33 +233,44 @@ export default defineComponent({
       this.error = ''
       try {
         const resultado = await rpc<Resultado>(intento.comando, intento.parametros, true)
-        this.aplicar(resultado.mesa)
-        if (intento.comando === 'retener_mesa' && resultado.mesa.vence) {
-          this.retencion = { mesa: resultado.mesa.numero, clave: String(intento.parametros.p_credencial), vence: resultado.mesa.vence }
+        if (this.staffMode && (this.mesas[resultado.mesa.numero]?.version ?? -1) <= resultado.mesa.version) {
+          this.mesas[resultado.mesa.numero] = resultado.mesa
+        }
+        if (intento.comando.startsWith('retener_mesa') && resultado.vence) {
+          this.retencion = { mesa: resultado.mesa.numero, clave: String(intento.parametros.p_credencial), vence: resultado.vence }
         } else {
           this.retencion = null
           this.confirmacion = resultado.reserva ?? ''
         }
         this.pendiente = null
+        void this.sincronizarPlano()
       } catch (error) {
         const mensaje = (error as Error).message
         if (errores[mensaje] || mensaje === 'OPERACION_REUTILIZADA') this.pendiente = null
         this.error = errores[mensaje] ?? mensaje
       } finally { this.ocupado = false }
     },
-    retener() {
-      if (this.mesa) void this.ejecutar('retener_mesa', {
-        p_mesa: this.elegida, p_version: this.mesa.version, p_credencial: credencial(),
-      })
+    async retener() {
+      if (!this.mesa || !this.horarioValido || this.actualizandoHorario || this.ocupado) return
+      const datos = { p_mesa: this.elegida, p_credencial: credencial() }
+      if (this.staffMode) {
+        this.ocupado = true
+        await this.sincronizarPlano()
+        this.ocupado = false
+        if (this.elegida === datos.p_mesa && this.mesa) {
+          void this.ejecutar('retener_mesa', { ...datos, p_version: this.mesa.version })
+        }
+      } else {
+        void this.ejecutar('retener_mesa_horario', { ...datos, p_fecha: this.inicioReserva })
+      }
     },
     finalizar(confirmar: boolean) {
       if (!this.retencion || !this.seleccionVigente) return
       const parametros = { p_mesa: this.elegida, p_credencial: this.retencion.clave }
       if (!confirmar) { void this.ejecutar('cancelar_retencion', parametros); return }
-      const fecha = new Date(`${this.fecha}:00-05:00`)
-      if (!Number.isFinite(fecha.getTime())) { this.error = errores.DATOS_INVALIDOS; return }
+      if (!this.horarioValido) { this.error = errores.DATOS_INVALIDOS; return }
       void this.ejecutar('confirmar_reserva', {
-        ...parametros, p_nombre: this.nombre, p_telefono: this.telefono, p_fecha: fecha.toISOString(), p_personas: this.personas,
+        ...parametros, p_nombre: this.nombre, p_telefono: this.telefono, p_fecha: this.inicioReserva, p_personas: this.personas,
       })
     },
   },
@@ -268,11 +310,19 @@ export default defineComponent({
     <main v-else class="layout workspace">
     <div class="workspace-heading">
       <h1>{{ staffMode ? 'Punto de venta' : 'Reserva tu mesa' }}</h1>
-      <p>{{ staffMode ? 'Consulta el salón y gestiona los pedidos por mesa.' : 'Elige una mesa del salón para completar tu reserva.' }}</p>
+      <p>{{ staffMode ? 'Consulta el salón y gestiona los pedidos por mesa.' : 'Elige la fecha y hora para ver qué mesas están disponibles durante esa hora.' }}</p>
     </div>
     <p v-if="error" class="mb-4 rounded-lg bg-rose-50 p-4 text-rose-900" role="alert">{{ error }}</p>
     <button v-if="pendiente" :disabled="!conectado || ocupado" class="mb-4 rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="ejecutar(pendiente.comando, pendiente.parametros)">Reintentar operación</button>
     <button v-if="pendienteVenta" :disabled="!conectado || ocupado" class="mb-4 rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="venta(pendienteVenta.comando, pendienteVenta.parametros)">Reintentar operación de venta</button>
+    <div v-if="!staffMode" class="panel horario">
+      <label>Fecha y hora en Lima
+        <input v-model="fecha" type="datetime-local" required :disabled="segundos > 0 || ocupado || !!pendiente" @change="cambiarHorario">
+      </label>
+      <p v-if="!horarioValido">Elige una fecha y hora futura.</p>
+      <p v-else-if="actualizandoHorario">Consultando disponibilidad…</p>
+      <p v-else>Reserva de una hora · {{ intervaloReserva }}</p>
+    </div>
     <div class="work-grid">
       <section class="panel plan" aria-label="Plano del restaurante">
         <div class="panel-heading">
@@ -299,15 +349,14 @@ export default defineComponent({
         <p class="capacity">Hasta {{ mesa.capacidad }} personas</p>
         <p v-if="confirmacion" class="mt-4 break-all text-emerald-900" role="status">Reserva confirmada. Código {{ confirmacion }}</p>
         <button v-if="(!staffMode || personal) && estado(mesa) === 'libre'" class="mt-4 rounded bg-emerald-900 px-4 py-2 text-white disabled:opacity-50"
-          :disabled="!conectado || ocupado || !!pendiente || (segundos > 0 && !seleccionVigente)" @click="retener">Seleccionar mesa</button>
+          :disabled="!conectado || !horarioValido || actualizandoHorario || ocupado || !!pendiente || (segundos > 0 && !seleccionVigente)" @click="retener">Seleccionar mesa</button>
         <form v-if="!staffMode && retencion?.mesa === mesa.numero" class="mt-5 grid gap-3" @submit.prevent="finalizar(true)">
           <p v-if="seleccionVigente" class="timer">Tiempo restante {{ segundos }} s</p>
           <p v-else>Selección vencida. Tus datos siguen en el formulario.</p>
           <label>Nombre <input v-model="nombre" required maxlength="120" class="w-full rounded border p-2"></label>
           <label>Teléfono <input v-model="telefono" required type="tel" class="w-full rounded border p-2"></label>
-          <label>Fecha y hora en Lima <input v-model="fecha" required type="datetime-local" class="w-full rounded border p-2"></label>
           <label>Personas <input v-model.number="personas" required type="number" min="1" :max="mesa.capacidad" class="w-full rounded border p-2"></label>
-          <p class="text-sm text-stone-600">Al confirmar, la mesa quedará reservada de inmediato, incluso para una fecha posterior.</p>
+          <p class="text-sm text-stone-600">La mesa se reserva durante una hora a partir del horario elegido.</p>
           <div class="flex flex-wrap gap-2">
             <button :disabled="!conectado || ocupado || !!pendiente || !seleccionVigente" class="rounded bg-emerald-900 px-4 py-2 text-white disabled:opacity-50">Confirmar reserva</button>
             <button type="button" :disabled="!conectado || ocupado || !!pendiente || !seleccionVigente" class="rounded border px-4 py-2 disabled:opacity-50" @click="finalizar(false)">Cancelar selección</button>
@@ -358,7 +407,7 @@ export default defineComponent({
       <p v-if="reservasDia?.length === 0" class="mt-3">No hay reservas para esta fecha.</p>
       <ul v-if="reservasDia?.length" class="mt-3 divide-y divide-stone-200">
         <li v-for="reserva in reservasDia" :key="reserva.id" class="py-2">
-          {{ horaReserva(reserva.fecha) }} · Mesa {{ reserva.mesa }} · {{ reserva.nombre }} · {{ reserva.personas }} personas · {{ reserva.estado }}
+          {{ horaReserva(reserva.fecha) }}–{{ horaReserva(new Date(Date.parse(reserva.fecha) + 3600000).toISOString()) }} · Mesa {{ reserva.mesa }} · {{ reserva.nombre }} · {{ reserva.personas }} personas · {{ reserva.estado }}
         </li>
       </ul>
     </section>
@@ -517,6 +566,10 @@ export default defineComponent({
 .order-total { display: flex; align-items: center; justify-content: space-between; padding: .75rem; border-radius: 9px; background: var(--canvas); font-size: .9rem; font-weight: 660; }
 .order-total strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 .day { margin-top: 1rem; }
+.horario { margin-bottom: 1rem; display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.horario label { display: grid; gap: .3rem; font-size: .86rem; font-weight: 680; }
+.horario input { border: 1px solid var(--line); padding: .5rem .65rem; }
+.horario p { padding-bottom: .5rem; color: var(--muted); font-size: .85rem; }
 .panel input { min-width: 0; max-width: 100%; border-color: var(--line); border-radius: 8px; }
 .panel button:not(.table-card) { min-height: 2.55rem; }
 .shell :is(button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }

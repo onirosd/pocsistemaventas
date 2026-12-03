@@ -2,6 +2,12 @@
 
 Dos webs comparten PostgreSQL y el plano público de Supabase Realtime. Reservas permite seleccionar y confirmar una mesa. Ventas permite al personal abrir mesas y reservas, gestionar cantidades, pedir cuenta y registrar el cierre.
 
+## Disponibilidad por fecha y hora
+
+En Reservas el cliente elige primero la fecha y hora de Lima. Cada reserva cubre una hora desde el inicio elegido. Por ejemplo, una mesa reservada el 3 de diciembre de 19:00 a 20:00 puede ofrecerse el 2 de diciembre, y el día 3 puede volver a reservarse desde las 20:00 si está libre en el nuevo intervalo.
+
+El servidor rechaza solapamientos, mantiene la selección por dos minutos y vuelve a comprobar la disponibilidad al confirmar. Para una mesa abierta sin reserva, estima una hora de servicio desde la apertura. Si la cuenta sigue abierta al vencer esa hora, bloquea las reservas que empezarían durante la siguiente hora hasta que el personal cierre la cuenta. Ventas sigue mostrando el estado físico en el momento actual y solo puede abrir una reserva durante su intervalo.
+
 ## Entorno local en Windows
 
 El proyecto fija Node 24.22.3 y pnpm 11.25.0. Abre Docker Desktop con WSL 2 y ejecuta estos comandos desde la raíz.
