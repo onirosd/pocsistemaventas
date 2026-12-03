@@ -8,6 +8,15 @@ En Reservas el cliente elige primero la fecha y hora de Lima. Cada reserva cubre
 
 El servidor rechaza solapamientos, mantiene la selección por dos minutos y vuelve a comprobar la disponibilidad al confirmar. Para una mesa abierta sin reserva, estima una hora de servicio desde la apertura. Si la cuenta sigue abierta al vencer esa hora, bloquea las reservas que empezarían durante la siguiente hora hasta que el personal cierre la cuenta. Ventas sigue mostrando el estado físico en el momento actual y solo puede abrir una reserva durante su intervalo.
 
+## Operación del vendedor
+
+- **Resumen** muestra mesas disponibles, ventas cerradas hoy en soles, pedidos en curso, cuentas por cerrar e historial del vendedor.
+- **Pedidos** permite alternar entre varias mesas abiertas. Cada mesa admite un pedido activo y los cambios quedan atribuidos al vendedor. Al cerrar la cuenta, la mesa vuelve al plano como libre.
+- **Mesas** permite registrar una mesa, editar sus asientos y desactivarla conservando el historial. El servidor protege mesas en uso y reservas futuras.
+- **Productos** permite mantener la carta y desactivar productos. Los pedidos conservan el precio con que se agregó cada línea.
+
+Dentro de los 30 minutos previos a una reserva, el vendedor debe confirmar la apertura forzada en un diálogo. El servidor cancela la reserva y abre el pedido en una sola transacción. El historial guarda el horario y el vendedor que autorizó la cancelación. Este piloto registra la cancelación sin enviar avisos al cliente.
+
 ## Entorno local en Windows
 
 El proyecto fija Node 24.22.3 y pnpm 11.25.0. Abre Docker Desktop con WSL 2 y ejecuta estos comandos desde la raíz.

@@ -13,13 +13,13 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
     create role authenticated;
     create schema extensions;
     create schema auth;
-    create table auth.users (id uuid primary key);
+    create table auth.users (id uuid primary key, raw_user_meta_data jsonb);
     create function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
     $$;
     create publication supabase_realtime;
   `)
-  for (const file of ['migrations/20261202000000_reservas.sql', 'migrations/20261202000100_ventas.sql', 'migrations/20261202000200_reservas_por_hora.sql', 'seed.sql']) {
+  for (const file of ['migrations/20261202000000_reservas.sql', 'migrations/20261202000100_ventas.sql', 'migrations/20261202000200_reservas_por_hora.sql', 'migrations/20261203000000_operacion_restaurante.sql', 'seed.sql']) {
     await db.exec(await readFile(new URL('../supabase/' + file, import.meta.url), 'utf8'))
   }
   const clave = () => randomBytes(32).toString('hex')
@@ -41,6 +41,8 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   await assert.rejects(db.exec('update public.mesas set estado = \'ocupada\''), /permission denied/)
   await assert.rejects(db.exec('select * from private.reservas'), /permission denied/)
   await assert.rejects(db.exec('select public.listar_reservas_dia(current_date)'), /permission denied/)
+  await assert.rejects(db.exec('select public.panel_vendedor()'), /permission denied/)
+  await assert.rejects(db.exec("select public.guardar_producto(null, 'Prueba', 100, true)"), /permission denied/)
   assert.equal((await cancelar(primera)).mesa.vence, null)
 
   const antigua = clave()
@@ -65,7 +67,7 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   const horario = (fecha, credencial = clave(), mesa = 5) =>
     row('select public.retener_mesa_horario($1, $2, $3, $4) as resultado', [randomUUID(), mesa, fecha, credencial])
   const estado = async (mesa, fecha) =>
-    (await row('select public.obtener_plano_horario($1) as resultado', [fecha])).mesas.find(m => m.numero === mesa).estado
+    (await row('select public.obtener_plano_horario($1) as resultado', [fecha])).mesas.find(m => m.numero === mesa)?.estado
   await assert.rejects(confirmar(randomUUID(), antigua, 2), /RETENCION_VENCIDA/)
   await assert.rejects(confirmar(randomUUID(), nueva, 5), /DATOS_INVALIDOS/)
   const reserva = await confirmar(randomUUID(), nueva, 2)
@@ -141,4 +143,52 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
     [randomUUID(), versionMesa5, reserva.reserva])
   assert.equal(atendida.reserva, reserva.reserva)
   assert.equal(await estado(5, null), 'ocupada')
+
+  const cerca = new Date(Date.now() + 20 * 60000).toISOString()
+  const llave6 = clave()
+  await horario(cerca, llave6, 6)
+  const proxima = await row(
+    "select public.confirmar_reserva($1, 6, $2, 'Prueba', '999888777', $3, 2) as resultado",
+    [randomUUID(), llave6, cerca],
+  )
+  const panel = () => row('select public.panel_vendedor() as resultado')
+  assert.equal((await panel()).proximas['6'].id, proxima.reserva)
+  const abrir = (mesa, op = randomUUID(), forzar = null) =>
+    row('select public.abrir_pedido($1, $2, null, $3) as resultado', [op, mesa, forzar])
+  await assert.rejects(abrir(6), /RESERVA_PROXIMA/)
+  await assert.rejects(abrir(6, randomUUID(), randomUUID()), /RESERVA_CAMBIO/)
+  const opForzada = randomUUID()
+  const forzada = await abrir(6, opForzada, proxima.reserva)
+  assert.deepEqual(await abrir(6, opForzada, proxima.reserva), forzada)
+  const nuevaMesa11 = await abrir(11)
+  assert.notEqual(nuevaMesa11.id, pedido.id)
+  const resumen = await panel()
+  assert.equal(resumen.pedidos.length, 3)
+  assert.equal(resumen.total_hoy, 1000)
+  assert.equal(resumen.historial.filter(m => m.tipo === 'apertura_forzada').length, 1)
+  assert.equal(resumen.proximas['6'], undefined)
+  assert.equal(await estado(6, enDiezMinutos), 'ocupada')
+
+  await db.query("select public.guardar_producto(null, 'Postre de prueba', 1250, true)")
+  const postre = (await panel()).productos.find(p => p.nombre === 'Postre de prueba')
+  assert.equal(postre.precio, 1250)
+  await db.query('select public.guardar_producto($1, $2, $3, false)', [postre.id, postre.nombre, 1400])
+  await assert.rejects(db.query('select public.guardar_mesa(11, 6, false)'), /MESA_EN_USO/)
+  await db.query('select public.guardar_mesa(15, 8, true)')
+  assert.equal(await estado(15, null), 'libre')
+  await db.query('select public.guardar_mesa(15, 4, false)')
+  assert.equal(await estado(15, null), undefined)
+  await assert.rejects(horario(manana, clave(), 15), /HORARIO_NO_DISPONIBLE/)
+
+  const otroVendedor = randomUUID()
+  await db.exec('reset role')
+  await db.query('insert into auth.users(id) values ($1)', [otroVendedor])
+  await db.query('insert into private.personal(id, nombre) values ($1, $2)', [otroVendedor, 'Otro vendedor'])
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [otroVendedor])
+  await db.exec('set role authenticated')
+  assert.equal((await panel()).total_hoy, 0)
+  assert.deepEqual((await panel()).pedidos, [])
+  assert.equal(await row('select public.consultar_pedido($1) as resultado', [nuevaMesa11.id]), null)
+  await assert.rejects(row('select public.pedir_cuenta($1, $2, 0) as resultado',
+    [randomUUID(), nuevaMesa11.id]), /PEDIDO_OTRO_VENDEDOR/)
 })

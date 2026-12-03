@@ -2,13 +2,28 @@
 import { defineComponent, markRaw } from 'vue'
 import { credencial, rpc, supabase, type Mesa, type Plano, type RealtimeChannel, type Resultado } from '@restaurante/api'
 
-interface Producto { id: number; nombre: string; precio: number }
+interface Producto { id: number; nombre: string; precio: number; activo: boolean }
 interface Linea { producto: number; cantidad: number }
 interface Pedido {
   id: string; mesa: number; estado: 'abierto' | 'por_pagar' | 'cerrado'; version: number
   total: number; venta: string | null; lineas: Linea[]
 }
 interface ReservaDia { id: string; mesa: number; nombre: string; fecha: string; personas: number; estado: string }
+type Vista = 'Resumen' | 'Pedidos' | 'Mesas' | 'Productos'
+interface MesaMaestra { numero: number; capacidad: number; activa: boolean; estado: Mesa['estado'] }
+interface ReservaProxima { id: string; fecha: string }
+interface PanelVendedor {
+  vendedor: string
+  disponibles: number
+  total_hoy: number
+  pedidos: Array<{ id: string; mesa: number; estado: 'abierto' | 'por_pagar'; total: number }>
+  proximas: Record<number, ReservaProxima>
+  mesas: MesaMaestra[]
+  productos: Producto[]
+  historial: Array<{ id: string; fecha: string; mesa: number | null; tipo: string; detalle: {
+    total?: number; nombre?: string; horario?: string; producto?: number; cantidad?: number
+  } }>
+}
 
 const estadoTexto = { libre: 'Libre', seleccion: 'En selección', reservada: 'Reservada', ocupada: 'Ocupada', por_pagar: 'Por pagar' }
 const errores: Record<string, string> = {
@@ -18,6 +33,23 @@ const errores: Record<string, string> = {
   DATOS_INVALIDOS: 'Revisa la fecha, los datos de contacto y la capacidad.',
   ACCESO_DENEGADO: 'La cuenta no tiene acceso de personal.',
   HORARIO_NO_DISPONIBLE: 'La mesa ya no está disponible en ese horario. Elige otra mesa u otro horario.',
+  RESERVA_PROXIMA: 'Hay una reserva próxima. Revisa el horario antes de abrir la mesa.',
+  RESERVA_CAMBIO: 'La reserva cambió. Revisa la mesa y vuelve a intentarlo.',
+  PEDIDO_OTRO_VENDEDOR: 'Esta mesa está asignada a otro vendedor.',
+  PRODUCTO_DUPLICADO: 'Ya existe un producto con ese nombre.',
+  MESA_EN_USO: 'La mesa tiene un pedido, una reserva o una selección incompatible con el cambio.',
+}
+const movimientoTexto: Record<string, string> = {
+  abrir: 'Pedido abierto', ajustar: 'Pedido actualizado', pedir: 'Cuenta solicitada',
+  cerrar: 'Venta cerrada', apertura_forzada: 'Reserva cancelada por apertura forzada',
+  mesa: 'Mesa actualizada', producto: 'Producto actualizado',
+}
+const productoNuevo = () => ({ id: null as number | null, nombre: '', precio: '', activo: true })
+const mesaNueva = () => ({ numero: null as number | null, capacidad: 2, activa: true })
+
+function respuestaDefinitiva(error: unknown) {
+  const { status, message } = error as Error & { status?: number }
+  return Boolean(errores[message] || message === 'OPERACION_REUTILIZADA' || (status && status < 500))
 }
 
 function proximoHorario() {
@@ -40,7 +72,13 @@ export default defineComponent({
       pendiente: null as { comando: string; parametros: Record<string, unknown> } | null,
       nombre: '', telefono: '', fecha: proximoHorario(), personas: 1,
       email: '', clavePersonal: '', personal: false, planoPublico: false,
-      pedido: null as Pedido | null, productos: [] as Producto[], cantidades: {} as Record<number, number | string>,
+      pedido: null as Pedido | null, cantidades: {} as Record<number, number | string>,
+      vista: 'Resumen' as Vista,
+      vistas: ['Resumen', 'Pedidos', 'Mesas', 'Productos'] as Vista[],
+      panel: null as PanelVendedor | null, revisionPanel: 0, movimientoTexto,
+      edicionProducto: productoNuevo(), edicionMesa: mesaNueva(), editandoMesa: false,
+      confirmarFuerza: null as (ReservaProxima & { mesa: number }) | null,
+      aviso: '',
       dia: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Lima', dateStyle: 'short' }).format(new Date()),
       reservasDia: null as ReservaDia[] | null,
       pendienteVenta: null as { comando: string; parametros: Record<string, unknown> } | null,
@@ -48,7 +86,7 @@ export default defineComponent({
   },
   watch: {
     'mesa.version'() { if (this.personal && !this.ocupado) void this.cargarPedido() },
-    personal(activo: boolean) { if (activo) void this.cargarCatalogo() },
+    personal(activo: boolean) { if (activo) void this.cargarPanel() },
     pedido(actual: Pedido | null, anterior: Pedido | null) {
       if (actual?.id === anterior?.id && actual?.version === anterior?.version) return
       this.cantidades = Object.fromEntries(actual?.lineas.map(linea => [linea.producto, linea.cantidad]) ?? [])
@@ -57,7 +95,13 @@ export default defineComponent({
   computed: {
     requiereAcceso() { return this.staffMode && !this.personal && !this.planoPublico },
     mesa() { return this.mesas[this.elegida] },
-    mesasLibres() { return Object.values(this.mesas).filter(mesa => this.estado(mesa) === 'libre').length },
+    reservaProxima(): ReservaProxima | undefined { return this.panel?.proximas[this.elegida] },
+    productos(): Producto[] { return this.panel?.productos ?? [] },
+    productosPedido(): Producto[] {
+      return this.productos.filter(p => p.activo || this.pedido?.lineas.some(l => l.producto === p.id))
+    },
+    pendientesCierre(): number { return this.panel?.pedidos.filter(p => p.estado === 'por_pagar').length ?? 0 },
+    mesasLibres() { return this.panel?.disponibles ?? Object.values(this.mesas).filter(mesa => this.estado(mesa) === 'libre').length },
     inicioReserva() {
       const inicio = new Date(`${this.fecha}:00-05:00`)
       return Number.isFinite(inicio.getTime()) ? inicio.toISOString() : null
@@ -69,6 +113,11 @@ export default defineComponent({
       if (!this.inicioReserva) return ''
       const fin = new Date(Date.parse(this.inicioReserva) + 3600000).toISOString()
       return `${this.horaReserva(this.inicioReserva)}–${this.horaReserva(fin)}`
+    },
+    fechaReservaTexto(): string {
+      return this.inicioReserva
+        ? new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', dateStyle: 'long' }).format(new Date(this.inicioReserva))
+        : ''
     },
     segundos() {
       if (!this.retencion) return 0
@@ -111,6 +160,7 @@ export default defineComponent({
         this.mesas = Object.fromEntries(plano.mesas.map(mesa => [mesa.numero, mesa]))
         this.conectado = true
         this.actualizandoHorario = false
+        if (this.personal) void this.cargarPanel()
       } catch (error) {
         if (generacion !== this.generacion || revision !== this.revisionPlano) return
         this.error = String(error)
@@ -130,7 +180,7 @@ export default defineComponent({
       this.desconectar()
       const canal = markRaw(supabase.channel(`plano-${crypto.randomUUID()}`))
       this.canal = canal
-      canal.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mesas' }, () => {
+      canal.on('postgres_changes', { event: '*', schema: 'public', table: 'mesas' }, () => {
         if (this.canal === canal) void this.sincronizarPlano()
       }).subscribe((estado) => {
         if (this.canal !== canal) return
@@ -145,9 +195,50 @@ export default defineComponent({
       this.pedido = null
       if (this.personal) void this.cargarPedido()
     },
-    async cargarCatalogo() {
-      try { this.productos = await rpc<Producto[]>('catalogo_productos') }
-      catch (error) { this.error = errores[(error as Error).message] ?? (error as Error).message }
+    async cargarPanel() {
+      const revision = ++this.revisionPanel
+      try {
+        const panel = await rpc<PanelVendedor>('panel_vendedor')
+        if (revision === this.revisionPanel) this.panel = panel
+      } catch (error) {
+        if (revision === this.revisionPanel) this.error = errores[(error as Error).message] ?? (error as Error).message
+      }
+    },
+    abrirDesdeLista(numero: number) {
+      if (!this.mesas[numero]) return
+      this.vista = 'Pedidos'
+      this.elegir(this.mesas[numero])
+    },
+    editarProducto(producto: Producto) {
+      this.edicionProducto = { ...producto, precio: (producto.precio / 100).toFixed(2) }
+    },
+    nuevoProducto() { this.edicionProducto = productoNuevo() },
+    editarMesa(mesa: MesaMaestra) {
+      this.edicionMesa = { numero: mesa.numero, capacidad: mesa.capacidad, activa: mesa.activa }
+      this.editandoMesa = true
+    },
+    nuevaMesa() { this.edicionMesa = mesaNueva(); this.editandoMesa = false },
+    async guardarMaestro(tipo: 'producto' | 'mesa') {
+      if (this.ocupado || !this.conectado) return
+      this.ocupado = true
+      this.error = ''
+      this.aviso = ''
+      try {
+        if (tipo === 'producto') {
+          const producto = this.edicionProducto
+          await rpc('guardar_producto', { p_id: producto.id, p_nombre: producto.nombre,
+            p_precio: Math.round(Number(producto.precio) * 100), p_activo: producto.activo })
+          this.edicionProducto = productoNuevo()
+          this.aviso = 'Producto guardado.'
+        } else {
+          const mesa = this.edicionMesa
+          await rpc('guardar_mesa', { p_numero: mesa.numero, p_capacidad: mesa.capacidad, p_activa: mesa.activa })
+          this.nuevaMesa()
+          this.aviso = 'Mesa guardada.'
+        }
+        await this.sincronizarPlano()
+      } catch (error) { this.error = errores[(error as Error).message] ?? (error as Error).message }
+      finally { this.ocupado = false }
     },
     async consultarReservas() {
       try { this.reservasDia = await rpc<ReservaDia[]>('listar_reservas_dia', { p_dia: this.dia }) }
@@ -165,7 +256,7 @@ export default defineComponent({
       }
       try {
         const pedido = await rpc<Pedido | null>('consultar_pedido', { p_mesa: mesa.numero })
-        if (this.elegida !== mesa.numero || this.mesa.version !== mesa.version) return
+        if (this.elegida !== mesa.numero || this.mesa?.version !== mesa.version) return
         if (!this.pedido || !pedido || this.pedido.id !== pedido.id || pedido.version >= this.pedido.version) this.pedido = pedido
       } catch (error) { this.error = errores[(error as Error).message] ?? (error as Error).message }
     },
@@ -182,26 +273,41 @@ export default defineComponent({
         const pedido = await rpc<Pedido>(intento.comando, intento.parametros, true)
         this.pendienteVenta = null
         if (this.elegida === pedido.mesa) this.pedido = pedido
-        if (intento.comando === 'abrir_mesa') this.retencion = null
+        if (pedido.estado === 'cerrado') this.aviso = 'Mesa liberada. Puedes abrir otro pedido.'
       } catch (error) {
         const mensaje = (error as Error).message
-        if (errores[mensaje] || mensaje === 'OPERACION_REUTILIZADA') this.pendienteVenta = null
+        if (respuestaDefinitiva(error)) this.pendienteVenta = null
         this.error = errores[mensaje] ?? mensaje
         if (mensaje === 'VERSION_ANTIGUA') await this.cargarPedido()
-      } finally { this.ocupado = false }
+      } finally {
+        this.ocupado = false
+        void this.sincronizarPlano()
+      }
     },
     async abrir() {
       const mesa = this.mesa
       if (!mesa || !this.conectado || this.ocupado || this.pendienteVenta) return
-      try {
-        const reserva = mesa.estado === 'reservada'
-          ? await rpc<string | null>('reserva_vigente', { p_mesa: mesa.numero }) : null
-        if (this.elegida !== mesa.numero) return
-        await this.venta('abrir_mesa', {
-          p_mesa: mesa.numero, p_version: mesa.version, p_reserva: reserva,
-          p_credencial: this.seleccionVigente ? this.retencion?.clave : null,
-        })
-      } catch (error) { this.error = errores[(error as Error).message] ?? (error as Error).message }
+      const reserva = this.reservaProxima
+      if (mesa.estado === 'reservada') {
+        try {
+          const id = reserva?.id ?? await rpc<string | null>('reserva_vigente', { p_mesa: mesa.numero })
+          if (id && this.elegida === mesa.numero) await this.venta('abrir_pedido', { p_mesa: mesa.numero, p_atender: id })
+        } catch (error) { this.error = errores[(error as Error).message] ?? (error as Error).message }
+      } else if (reserva) {
+        this.confirmarFuerza = { ...reserva, mesa: mesa.numero }
+        await this.$nextTick()
+        ;(this.$refs.modalReserva as HTMLDialogElement).showModal()
+      } else {
+        this.aviso = ''
+        await this.venta('abrir_pedido', { p_mesa: mesa.numero })
+      }
+    },
+    cerrarModal() { (this.$refs.modalReserva as HTMLDialogElement).close() },
+    forzarMesa() {
+      if (!this.confirmarFuerza) return
+      const { mesa, id } = this.confirmarFuerza
+      this.cerrarModal()
+      void this.venta('abrir_pedido', { p_mesa: mesa, p_forzar: id })
     },
     comandar(comando: string, parametros: Record<string, unknown> = {}) {
       if (this.pedido && !this.pendienteVenta) void this.venta(comando, {
@@ -233,9 +339,6 @@ export default defineComponent({
       this.error = ''
       try {
         const resultado = await rpc<Resultado>(intento.comando, intento.parametros, true)
-        if (this.staffMode && (this.mesas[resultado.mesa.numero]?.version ?? -1) <= resultado.mesa.version) {
-          this.mesas[resultado.mesa.numero] = resultado.mesa
-        }
         if (intento.comando.startsWith('retener_mesa') && resultado.vence) {
           this.retencion = { mesa: resultado.mesa.numero, clave: String(intento.parametros.p_credencial), vence: resultado.vence }
         } else {
@@ -246,23 +349,14 @@ export default defineComponent({
         void this.sincronizarPlano()
       } catch (error) {
         const mensaje = (error as Error).message
-        if (errores[mensaje] || mensaje === 'OPERACION_REUTILIZADA') this.pendiente = null
+        if (respuestaDefinitiva(error)) this.pendiente = null
         this.error = errores[mensaje] ?? mensaje
       } finally { this.ocupado = false }
     },
-    async retener() {
+    retener() {
       if (!this.mesa || !this.horarioValido || this.actualizandoHorario || this.ocupado) return
       const datos = { p_mesa: this.elegida, p_credencial: credencial() }
-      if (this.staffMode) {
-        this.ocupado = true
-        await this.sincronizarPlano()
-        this.ocupado = false
-        if (this.elegida === datos.p_mesa && this.mesa) {
-          void this.ejecutar('retener_mesa', { ...datos, p_version: this.mesa.version })
-        }
-      } else {
-        void this.ejecutar('retener_mesa_horario', { ...datos, p_fecha: this.inicioReserva })
-      }
+      void this.ejecutar('retener_mesa_horario', { ...datos, p_fecha: this.inicioReserva })
     },
     finalizar(confirmar: boolean) {
       if (!this.retencion || !this.seleccionVigente) return
@@ -308,11 +402,24 @@ export default defineComponent({
       </section>
     </main>
     <main v-else class="layout workspace">
-    <div class="workspace-heading">
+    <section v-if="!staffMode" class="restaurant-hero">
+      <img :src="'/salon.jpg'" alt="" fetchpriority="high">
+      <div>
+        <h1>Una mesa para compartir</h1>
+        <p>Planea tu visita y elige una mesa del salón en el horario que prefieras.</p>
+        <a href="#reservar" class="hero-cta">Reservar una mesa <span aria-hidden="true">↓</span></a>
+      </div>
+    </section>
+    <div id="reservar" class="workspace-heading">
       <h1>{{ staffMode ? 'Punto de venta' : 'Reserva tu mesa' }}</h1>
-      <p>{{ staffMode ? 'Consulta el salón y gestiona los pedidos por mesa.' : 'Elige la fecha y hora para ver qué mesas están disponibles durante esa hora.' }}</p>
+      <p>{{ staffMode ? (panel ? 'Sesión de ' + panel.vendedor : 'Consulta el salón y gestiona los pedidos por mesa.') : 'Elige la fecha y hora para ver las mesas disponibles.' }}</p>
     </div>
+    <nav v-if="personal" class="views" aria-label="Secciones de Ventas">
+      <button v-for="seccion in vistas" :key="seccion" :aria-current="vista === seccion ? 'page' : undefined"
+        @click="vista = seccion; error = ''; aviso = ''">{{ seccion }}</button>
+    </nav>
     <p v-if="error" class="mb-4 rounded-lg bg-rose-50 p-4 text-rose-900" role="alert">{{ error }}</p>
+    <p v-if="aviso" class="feedback" role="status">{{ aviso }}</p>
     <button v-if="pendiente" :disabled="!conectado || ocupado" class="mb-4 rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="ejecutar(pendiente.comando, pendiente.parametros)">Reintentar operación</button>
     <button v-if="pendienteVenta" :disabled="!conectado || ocupado" class="mb-4 rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="venta(pendienteVenta.comando, pendienteVenta.parametros)">Reintentar operación de venta</button>
     <div v-if="!staffMode" class="panel horario">
@@ -321,9 +428,79 @@ export default defineComponent({
       </label>
       <p v-if="!horarioValido">Elige una fecha y hora futura.</p>
       <p v-else-if="actualizandoHorario">Consultando disponibilidad…</p>
-      <p v-else>Reserva de una hora · {{ intervaloReserva }}</p>
+      <p v-else>Reserva de una hora · {{ intervaloReserva }} · {{ fechaReservaTexto }}</p>
     </div>
-    <div class="work-grid">
+    <section v-if="personal && vista === 'Resumen'" class="overview" aria-label="Resumen del vendedor">
+      <div class="metrics">
+        <article class="panel metric"><p>Mesas disponibles</p><strong>{{ panel?.disponibles ?? '—' }}</strong></article>
+        <article class="panel metric"><p>Vendido hoy</p><strong>{{ panel ? formato(panel.total_hoy) : '—' }}</strong></article>
+        <article class="panel metric"><p>Mis pedidos en curso</p><strong>{{ panel?.pedidos.length ?? '—' }}</strong></article>
+        <article class="panel metric"><p>Mis cuentas por cerrar</p><strong>{{ panel ? pendientesCierre : '—' }}</strong></article>
+      </div>
+      <section class="panel activity">
+        <h2>Historial de movimientos</h2>
+        <p v-if="panel && !panel.historial.length" class="capacity">Todavía no hay movimientos de este vendedor.</p>
+        <ol v-else class="record-list">
+          <li v-for="movimiento in panel?.historial" :key="movimiento.id">
+            <div><strong>{{ movimientoTexto[movimiento.tipo] ?? movimiento.tipo }}</strong>
+              <span v-if="movimiento.mesa"> · Mesa {{ movimiento.mesa }}</span>
+              <span v-if="movimiento.detalle.nombre"> · {{ movimiento.detalle.nombre }}</span>
+              <span v-if="movimiento.detalle.producto"> · {{ productos.find(p => p.id === movimiento.detalle.producto)?.nombre ?? 'Producto' }} × {{ movimiento.detalle.cantidad }}</span>
+              <span v-if="movimiento.detalle.horario"> · Reserva de las {{ horaReserva(movimiento.detalle.horario) }}</span>
+            </div>
+            <small>{{ new Date(movimiento.fecha).toLocaleDateString('es-PE', { timeZone: 'America/Lima' }) }} · {{ horaReserva(movimiento.fecha) }}<template v-if="movimiento.tipo === 'cerrar' && movimiento.detalle.total != null"> · {{ formato(movimiento.detalle.total) }}</template></small>
+          </li>
+        </ol>
+      </section>
+    </section>
+    <section v-if="personal && vista === 'Productos'" class="work-grid">
+      <section class="panel">
+        <h2>Carta de productos</h2>
+        <ul class="record-list">
+          <li v-for="producto in productos" :key="producto.id">
+            <div><strong>{{ producto.nombre }}</strong><small>{{ formato(producto.precio) }} · {{ producto.activo ? 'Disponible' : 'Inactivo' }}</small></div>
+            <button type="button" class="action action--secondary" :aria-label="'Editar ' + producto.nombre" @click="editarProducto(producto)">Editar</button>
+          </li>
+        </ul>
+      </section>
+      <form class="panel master-form" @submit.prevent="guardarMaestro('producto')">
+        <h2>{{ edicionProducto.id ? 'Editar producto' : 'Nuevo producto' }}</h2>
+        <label>Nombre del producto <input v-model="edicionProducto.nombre" required maxlength="120"></label>
+        <label>Precio en soles <input v-model="edicionProducto.precio" type="number" min="0" max="21474836.47" step="0.01" required></label>
+        <label class="checkbox"><input v-model="edicionProducto.activo" type="checkbox"> Disponible en la carta</label>
+        <button class="action action--primary" :disabled="!conectado || ocupado">Guardar producto</button>
+        <button v-if="edicionProducto.id" type="button" class="action action--secondary" @click="nuevoProducto">Cancelar edición</button>
+      </form>
+    </section>
+    <section v-if="personal && vista === 'Mesas'" class="work-grid">
+      <section class="panel">
+        <h2>Maestro de mesas</h2>
+        <ul class="record-list">
+          <li v-for="registro in panel?.mesas" :key="registro.numero">
+            <div><strong>Mesa {{ registro.numero }}</strong>
+              <small>{{ registro.capacidad }} asientos · {{ registro.activa ? estadoTexto[registro.estado] : 'Inactiva' }}</small>
+              <small v-if="panel?.proximas[registro.numero]" class="booking-note">Reserva a las {{ horaReserva(panel.proximas[registro.numero].fecha) }}</small>
+            </div>
+            <button type="button" class="action action--secondary" :aria-label="'Editar mesa ' + registro.numero" @click="editarMesa(registro)">Editar</button>
+          </li>
+        </ul>
+      </section>
+      <form class="panel master-form" @submit.prevent="guardarMaestro('mesa')">
+        <h2>{{ editandoMesa ? 'Editar mesa' : 'Nueva mesa' }}</h2>
+        <label>Número de mesa <input v-model.number="edicionMesa.numero" type="number" min="1" max="2147483647" required :disabled="editandoMesa"></label>
+        <label>Asientos <input v-model.number="edicionMesa.capacidad" type="number" min="1" max="2147483647" required></label>
+        <label class="checkbox"><input v-model="edicionMesa.activa" type="checkbox"> Mesa activa</label>
+        <button class="action action--primary" :disabled="!conectado || ocupado">Guardar mesa</button>
+        <button v-if="editandoMesa" type="button" class="action action--secondary" @click="nuevaMesa()">Cancelar edición</button>
+      </form>
+    </section>
+    <section v-if="personal && vista === 'Pedidos' && panel?.pedidos.length" class="panel own-orders">
+      <h2>Mis pedidos abiertos</h2>
+      <div><button v-for="orden in panel.pedidos" :key="orden.id" class="action action--secondary" @click="abrirDesdeLista(orden.mesa)">
+        Mesa {{ orden.mesa }} · {{ orden.estado === 'por_pagar' ? 'Por pagar' : 'En curso' }} · {{ formato(orden.total) }}
+      </button></div>
+    </section>
+    <div v-if="!personal || vista === 'Pedidos'" class="work-grid">
       <section class="panel plan" aria-label="Plano del restaurante">
         <div class="panel-heading">
           <h2>Plano del salón</h2>
@@ -335,6 +512,7 @@ export default defineComponent({
             <strong>Mesa {{ m.numero }}</strong>
             <span class="capacity">{{ m.capacidad }} personas</span>
             <span class="status-chip" :data-state="estado(m)">{{ estadoTexto[estado(m)] }}</span>
+            <small v-if="personal && panel?.proximas[m.numero]" class="booking-note">Reserva {{ horaReserva(panel.proximas[m.numero].fecha) }}</small>
           </button>
         </div>
         <div class="legend">
@@ -348,7 +526,7 @@ export default defineComponent({
         </div>
         <p class="capacity">Hasta {{ mesa.capacidad }} personas</p>
         <p v-if="confirmacion" class="mt-4 break-all text-emerald-900" role="status">Reserva confirmada. Código {{ confirmacion }}</p>
-        <button v-if="(!staffMode || personal) && estado(mesa) === 'libre'" class="mt-4 rounded bg-emerald-900 px-4 py-2 text-white disabled:opacity-50"
+        <button v-if="!staffMode && estado(mesa) === 'libre'" class="mt-4 rounded bg-emerald-900 px-4 py-2 text-white disabled:opacity-50"
           :disabled="!conectado || !horarioValido || actualizandoHorario || ocupado || !!pendiente || (segundos > 0 && !seleccionVigente)" @click="retener">Seleccionar mesa</button>
         <form v-if="!staffMode && retencion?.mesa === mesa.numero" class="mt-5 grid gap-3" @submit.prevent="finalizar(true)">
           <p v-if="seleccionVigente" class="timer">Tiempo restante {{ segundos }} s</p>
@@ -363,17 +541,17 @@ export default defineComponent({
           </div>
         </form>
         <div v-if="personal" class="mt-5 grid gap-3">
-          <p v-if="seleccionVigente" class="timer">Tiempo restante {{ segundos }} s</p>
-          <div v-if="seleccionVigente || mesa.estado === 'reservada'" class="flex flex-wrap gap-2">
+          <p v-if="reservaProxima" class="booking-note">Reserva a las {{ horaReserva(reservaProxima.fecha) }}.</p>
+          <div v-if="estado(mesa) === 'libre' || mesa.estado === 'reservada'" class="flex flex-wrap gap-2">
             <button :disabled="!conectado || ocupado || !!pendiente || !!pendienteVenta" class="rounded bg-emerald-900 px-4 py-2 text-white disabled:opacity-50" @click="abrir">
-              {{ mesa.estado === 'reservada' ? 'Abrir reserva' : 'Abrir mesa' }}
+              {{ mesa.estado === 'reservada' ? 'Atender reserva' : reservaProxima ? 'Revisar apertura forzada' : 'Abrir mesa' }}
             </button>
-            <button v-if="seleccionVigente" :disabled="!conectado || ocupado || !!pendiente || !!pendienteVenta" class="rounded border px-4 py-2 disabled:opacity-50" @click="finalizar(false)">Cancelar selección</button>
           </div>
+          <p v-if="!pedido && (mesa.estado === 'ocupada' || mesa.estado === 'por_pagar')" class="capacity">La mesa tiene un pedido activo. Solo su vendedor puede gestionarlo.</p>
           <template v-if="pedido">
             <h3 class="order-heading">Pedido</h3>
             <div v-if="pedido.estado === 'abierto'" class="product-list">
-              <form v-for="producto in productos" :key="producto.id" class="product-row"
+              <form v-for="producto in productosPedido" :key="producto.id" class="product-row"
                 @submit.prevent="guardarCantidad($event, producto.id)">
                 <label :for="'cantidad-' + producto.id"><strong>{{ producto.nombre }}</strong><small>{{ formato(producto.precio) }}</small></label>
                 <input :id="'cantidad-' + producto.id" name="cantidad" :value="cantidades[producto.id] ?? 0"
@@ -398,7 +576,7 @@ export default defineComponent({
         <p>{{ staffMode ? 'Selecciona una mesa del plano para ver su estado.' : 'Selecciona una mesa del plano para ver su capacidad y disponibilidad.' }}</p>
       </section>
     </div>
-    <section v-if="personal" class="panel day">
+    <section v-if="personal && vista === 'Resumen'" class="panel day">
       <h2 class="mb-4">Reservas del día</h2>
       <form class="flex flex-wrap items-end gap-3" @submit.prevent="consultarReservas">
         <label>Fecha en Lima <input v-model="dia" required type="date" class="block rounded border p-2" @change="reservasDia = null"></label>
@@ -411,6 +589,15 @@ export default defineComponent({
         </li>
       </ul>
     </section>
+    <dialog v-if="personal" ref="modalReserva" class="force-dialog" aria-labelledby="titulo-forzar"
+      @close="confirmarFuerza = null">
+      <h2 id="titulo-forzar">¿Cancelar la reserva y abrir la mesa?</h2>
+      <p v-if="confirmarFuerza">La mesa {{ confirmarFuerza.mesa }} tiene una reserva a las {{ horaReserva(confirmarFuerza.fecha) }}. Si continúas, se cancelará y el movimiento quedará registrado a tu nombre.</p>
+      <div>
+        <button type="button" class="action action--secondary" autofocus @click="cerrarModal">Volver</button>
+        <button type="button" class="action action--danger" :disabled="!conectado || ocupado" @click="forzarMesa">Cancelar reserva y abrir</button>
+      </div>
+    </dialog>
     </main>
   </div>
 </template>
@@ -472,6 +659,41 @@ export default defineComponent({
 .action { border-radius: 9px; min-height: 2.65rem; padding: .55rem .85rem; font-weight: 680; }
 .action--primary { color: #fff; background: var(--accent); }
 .action:disabled { opacity: .5; }
+.action--secondary { border: 1px solid var(--line); background: var(--surface); color: var(--accent); }
+.action--danger { background: #972e32; color: white; }
+.views { display: flex; flex-wrap: wrap; gap: .35rem; padding: .35rem; margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.views button { min-height: 2.7rem; border-radius: 8px; padding: .45rem .8rem; color: var(--muted); font-weight: 680; }
+.views button[aria-current] { background: var(--accent); color: #fff; }
+.feedback { background: #e7f5eb; color: #216044; border-radius: 8px; margin-bottom: 1rem; padding: .65rem .85rem; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; }
+.metric p { color: var(--muted); font-size: .85rem; }
+.metric strong { display: block; margin-top: .35rem; font-size: clamp(1.4rem, 3vw, 2rem); font-variant-numeric: tabular-nums; }
+.activity { margin-top: 1rem; }
+.activity > .capacity { margin-top: .75rem; }
+.record-list { margin-top: .65rem; }
+.record-list li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .3rem .6rem; padding-block: .65rem; border-bottom: 1px solid var(--line); font-size: .9rem; }
+.record-list li:last-child { border-bottom: 0; }
+.record-list small { display: block; color: var(--muted); font-size: .77rem; }
+.master-form { display: grid; gap: .7rem; }
+.master-form label { display: grid; gap: .3rem; font-size: .86rem; font-weight: 650; }
+.master-form input:not([type='checkbox']) { width: 100%; padding: .5rem; border: 1px solid var(--line); }
+.master-form .checkbox { display: flex; align-items: center; gap: .45rem; }
+.own-orders { margin-bottom: .9rem; }
+.own-orders div { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .7rem; }
+.booking-note, .record-list .booking-note { color: #78501b; font-size: .79rem; font-weight: 650; }
+.force-dialog { margin: auto; width: min(100% - 2rem, 29rem); padding: 1.4rem; border-radius: 14px; background: var(--surface); color: var(--ink); }
+.force-dialog::backdrop { background: #101e19a8; }
+.force-dialog h2 { font-size: 1.2rem; font-weight: 750; }
+.force-dialog p { margin-block: .7rem 1rem; color: var(--muted); }
+.force-dialog div { display: flex; flex-wrap: wrap; gap: .5rem; }
+.restaurant-hero { position: relative; isolation: isolate; overflow: hidden; min-height: clamp(19rem, 42vw, 31rem); display: grid; align-items: end; border-radius: 21px; margin-bottom: clamp(1.8rem, 4vw, 3rem); color: #fff; background: #152b25; }
+.restaurant-hero img { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 54%; }
+.restaurant-hero::before { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, #10211fea, #10211fa0 50%, #10211f15), linear-gradient(0deg,#10211fb5,transparent 65%); }
+.restaurant-hero div { width: min(100%, 39rem); padding: clamp(1.45rem, 6vw, 4rem); }
+.restaurant-hero h1 { font-family: Georgia, serif; font-size: clamp(2.5rem, 7vw, 5rem); letter-spacing: -.05em; line-height: 1.01; }
+.restaurant-hero p { margin-top: .8rem; color: #f3eadc; line-height: 1.5; }
+.hero-cta { display: inline-flex; gap: .7rem; padding: .8rem 1rem; margin-top: 1.2rem; border-radius: 9px; background: #f8edda; color: #18382c; font-weight: 720; }
+#reservar { scroll-margin-block-start: 1rem; }
 
 .auth-layout { min-height: calc(100dvh - 4.25rem); display: grid; place-items: center; padding-block: 1.5rem; }
 .auth-card {

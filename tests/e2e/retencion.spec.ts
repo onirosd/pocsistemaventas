@@ -78,8 +78,8 @@ test('una reserva de mañana deja la mesa libre hoy y la ocupación de hoy no se
     await expect(reservas.getByRole('button', { name: /Mesa 11.*Reservada/ })).toBeVisible()
     await fecha.fill(hoy)
     await expect(reservas.getByRole('button', { name: /Mesa 11.*Libre/ })).toBeVisible()
+    await ventas.getByRole('button', { name: 'Pedidos', exact: true }).click()
     await ventas.getByRole('button', { name: /Mesa 11.*Libre/ }).click()
-    await ventas.getByRole('button', { name: 'Seleccionar mesa' }).click()
     await ventas.getByRole('button', { name: 'Abrir mesa' }).click()
     await expect(reservas.getByRole('button', { name: /Mesa 11.*Ocupada/ })).toBeVisible()
     await reservas.getByRole('button', { name: /Mesa 11.*Ocupada/ }).click()
@@ -102,6 +102,12 @@ test('una reserva de mañana deja la mesa libre hoy y la ocupación de hoy no se
     await ventas.getByRole('button', { name: 'Cerrar cuenta' }).click()
     await expect(ventas.getByText(/Venta registrada. Código/)).toBeVisible()
     expect(respuestasCierre).toBe(2)
+    await expect(reservas.getByRole('button', { name: /Mesa 11.*Libre/ })).toBeVisible()
+    await ventas.getByRole('button', { name: 'Abrir mesa', exact: true }).click()
+    await expect(ventas.getByRole('heading', { name: 'Pedido', exact: true })).toBeVisible()
+    await expect(ventas.getByText(/Total.*0\.00/)).toBeVisible()
+    await ventas.getByRole('button', { name: 'Pedir cuenta' }).click()
+    await ventas.getByRole('button', { name: 'Cerrar cuenta' }).click()
     await expect(reservas.getByRole('button', { name: /Mesa 11.*Libre/ })).toBeVisible()
     await elegirHora(hora + 1)
     await expect(mesaLibre).toBeVisible()
@@ -130,6 +136,7 @@ test('reconexión y 30 actualizaciones remotas en la red local', async ({ browse
     await expect(enSeleccion).toBeVisible()
     await cancelar.click()
     await expect(libre).toBeVisible()
+    await libre.scrollIntoViewIfNeeded()
 
     const duraciones: number[] = []
     for (let ciclo = 0; ciclo < 15; ciclo++) {

@@ -27,7 +27,9 @@ export async function rpc<T>(nombre: string, parametros?: Record<string, unknown
     const { data, error, status } = await supabase.rpc(nombre, parametros)
       .abortSignal(AbortSignal.timeout(6000))
     if (!error) return data as T
-    if (!retry || intento > 0 || (status > 0 && status < 500)) throw new Error(error.message)
+    if (!retry || intento > 0 || (status > 0 && status < 500)) {
+      throw Object.assign(new Error(error.message), { status })
+    }
   }
 }
 

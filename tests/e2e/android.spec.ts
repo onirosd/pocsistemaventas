@@ -18,9 +18,8 @@ test('Ventas en Android abre la mesa 11 y el navegador recibe cada estado', asyn
     await ventas.getByRole('button', { name: 'Iniciar sesión' }).click()
     await expect(ventas.getByText('Reservas del día')).toBeVisible()
 
+    await ventas.getByRole('button', { name: 'Pedidos', exact: true }).click()
     await ventas.getByRole('button', { name: /Mesa 11.*Libre/ }).click()
-    await ventas.getByRole('button', { name: 'Seleccionar mesa' }).click()
-    await expect(reservas.getByRole('button', { name: /Mesa 11.*En selección/ })).toBeVisible()
     await ventas.getByRole('button', { name: 'Abrir mesa' }).click()
     await expect(reservas.getByRole('button', { name: /Mesa 11.*Ocupada/ })).toBeVisible()
 
