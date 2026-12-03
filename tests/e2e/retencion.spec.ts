@@ -55,13 +55,21 @@ test('una reserva de mañana deja la mesa libre hoy y la ocupación de hoy no se
     const hoy = await fecha.inputValue()
     const manana = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Lima', dateStyle: 'short' })
       .format(new Date(Date.now() + 86400000))
-    let hora = 20
-    for (; hora < 23; hora++) {
-      await fecha.fill(`${manana}T${hora}:00`)
-      await expect(reservas.getByText(new RegExp(`${hora}:00.*${hora + 1}:00`))).toBeVisible()
-      if (await reservas.getByRole('button', { name: /Mesa 11.*Libre/ }).isVisible()) break
+    const mesaLibre = reservas.getByRole('button', { name: /Mesa 11.*Libre/ })
+    const elegirHora = async (hora: number) => {
+      const inicio = String(hora).padStart(2, '0')
+      await fecha.fill(`${manana}T${inicio}:00`)
+      await expect(reservas.getByText(new RegExp(`Reserva de una hora · ${inicio}:00`))).toBeVisible()
     }
-    await reservas.getByRole('button', { name: /Mesa 11.*Libre/ }).click()
+    let hora = 20
+    for (; hora >= 0; hora -= 2) {
+      await elegirHora(hora + 1)
+      if (!(await mesaLibre.isVisible())) continue
+      await elegirHora(hora)
+      if (await mesaLibre.isVisible()) break
+    }
+    expect(hora).toBeGreaterThanOrEqual(0)
+    await mesaLibre.click()
     await reservas.getByRole('button', { name: 'Seleccionar mesa' }).click()
     await reservas.getByLabel('Nombre').fill('Cliente de prueba')
     await reservas.getByLabel('Teléfono').fill('999888777')
@@ -95,8 +103,8 @@ test('una reserva de mañana deja la mesa libre hoy y la ocupación de hoy no se
     await expect(ventas.getByText(/Venta registrada. Código/)).toBeVisible()
     expect(respuestasCierre).toBe(2)
     await expect(reservas.getByRole('button', { name: /Mesa 11.*Libre/ })).toBeVisible()
-    await fecha.fill(`${manana}T${hora + 1}:00`)
-    await expect(reservas.getByRole('button', { name: /Mesa 11.*Libre/ })).toBeVisible()
+    await elegirHora(hora + 1)
+    await expect(mesaLibre).toBeVisible()
   } finally {
     await Promise.all([reservas.close(), ventas.close()])
   }
@@ -125,12 +133,20 @@ test('reconexión y 30 actualizaciones remotas en la red local', async ({ browse
 
     const duraciones: number[] = []
     for (let ciclo = 0; ciclo < 15; ciclo++) {
-      for (const [accion, estado] of [[seleccionar, enSeleccion], [cancelar, libre]]) {
+      for (const [accion, estado] of [[seleccionar, 'seleccion'], [cancelar, 'libre']] as const) {
         await expect(accion).toBeEnabled()
-        const inicio = performance.now()
+        const visible = ventas.waitForFunction((esperado) => {
+          const mesa = Array.from(document.querySelectorAll<HTMLButtonElement>('button.table-card'))
+            .find(boton => boton.querySelector('strong')?.textContent?.trim() === 'Mesa 12')
+          return mesa?.dataset.state === esperado && mesa.getClientRects().length > 0 ? Date.now() : false
+        }, estado)
+        const inicio = Date.now()
         await accion.click()
-        await expect(estado).toBeVisible()
-        duraciones.push(Math.round(performance.now() - inicio))
+        const resultado = await visible
+        const observado = await resultado.jsonValue()
+        if (typeof observado !== 'number') throw new Error('No se pudo medir el cambio visible.')
+        duraciones.push(observado - inicio)
+        await resultado.dispose()
       }
     }
     duraciones.sort((a, b) => a - b)
