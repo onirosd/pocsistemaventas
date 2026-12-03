@@ -1,8 +1,11 @@
 {
   "name": "pocsistemareservas",
   "compatibility_date": "2026-11-29",
+  "build": {
+    "command": "pnpm --filter sonqo-web generate"
+  },
   "assets": {
-    "directory": "./dist",
+    "directory": "../sonqo/.output/public",
     "not_found_handling": "single-page-application"
   }
 }

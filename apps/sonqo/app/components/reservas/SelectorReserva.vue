@@ -1,0 +1,52 @@
+<script setup lang="ts">
+import { horasReserva } from '~/data/carta'
+
+export interface OpcionDia { valor: string; titulo: string; sub: string }
+
+const dia = defineModel<string>('dia', { required: true })
+const hora = defineModel<string>('hora', { required: true })
+const personas = defineModel<number>('personas', { required: true })
+
+defineProps<{ dias: OpcionDia[]; horasPasadas: string[]; maxPersonas: number; bloqueado: boolean }>()
+
+const chip = (activo: boolean) => activo ? 'bg-brasa text-white border-brasa' : 'bg-transparent text-crema border-linea-2 hover:border-brasa-claro'
+</script>
+
+<template>
+  <div class="flex flex-col gap-7">
+    <fieldset :disabled="bloqueado">
+      <legend class="mb-3 text-[13px] font-semibold tracking-[2px] text-texto-3 uppercase">Fecha</legend>
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-2">
+        <button
+          v-for="d in dias" :key="d.valor" type="button"
+          class="flex min-h-16 cursor-pointer flex-col items-center justify-center rounded-[14px] border px-2 py-2 transition-colors"
+          :class="chip(dia === d.valor)" :aria-pressed="dia === d.valor" @click="dia = d.valor"
+        >
+          <span class="text-xs font-semibold">{{ d.titulo }}</span>
+          <span class="font-display text-xl">{{ d.sub }}</span>
+        </button>
+      </div>
+    </fieldset>
+
+    <fieldset :disabled="bloqueado">
+      <legend class="mb-3 text-[13px] font-semibold tracking-[2px] text-texto-3 uppercase">Hora</legend>
+      <div class="grid grid-cols-5 gap-2">
+        <button
+          v-for="h in horasReserva" :key="h" type="button"
+          class="min-h-11 cursor-pointer rounded-xl border py-3 text-sm font-semibold transition-colors"
+          :class="chip(hora === h)" :aria-pressed="hora === h" :disabled="horasPasadas.includes(h)" @click="hora = h"
+        >{{ h }}</button>
+      </div>
+    </fieldset>
+
+    <fieldset :disabled="bloqueado">
+      <legend class="mb-3 text-[13px] font-semibold tracking-[2px] text-texto-3 uppercase">Personas</legend>
+      <div class="flex items-center gap-5">
+        <button type="button" aria-label="Menos personas" class="size-12 cursor-pointer rounded-full border border-linea-2 text-[22px] text-crema hover:border-brasa-claro disabled:opacity-40" :disabled="personas <= 1" @click="personas--">−</button>
+        <span class="min-w-10 text-center font-display text-[34px]" aria-live="polite">{{ personas }}</span>
+        <button type="button" aria-label="Más personas" class="size-12 cursor-pointer rounded-full border border-linea-2 text-[22px] text-crema hover:border-brasa-claro disabled:opacity-40" :disabled="personas >= maxPersonas" @click="personas++">+</button>
+      </div>
+      <p class="mt-2 text-xs text-texto-3">Para grupos de más de {{ maxPersonas }} personas, consulta al 919 48 68 15.</p>
+    </fieldset>
+  </div>
+</template>
