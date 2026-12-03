@@ -8,6 +8,7 @@ export interface Contacto { nombre: string; telefono: string; correo: string; ob
 interface Resultado { vence: string | null; reserva: string | null }
 
 const errores: Record<string, string> = {
+  ANTICIPACION_RESERVA: 'Elige un turno con al menos una hora de anticipación, en horario de Madrid.',
   HORARIO_NO_DISPONIBLE: 'La mesa ya no está disponible en ese horario.',
   DATOS_INVALIDOS: 'Revisa la fecha, la capacidad y tus datos de contacto.',
   RETENCION_VENCIDA: 'Tu selección venció. Elige la mesa nuevamente.',
@@ -25,7 +26,7 @@ export function crearServicioSupabase(url: string, clave: string) {
     }
   }
   return {
-    listar: (fecha: string | null) => rpc<Plano>('obtener_plano_horario', { p_fecha: fecha }),
+    listar: (fecha: string | null) => rpc<Plano>('obtener_plano_sonqo', { p_fecha: fecha }),
     suscribir(cambio: () => void, conexion: (activo: boolean) => void) {
       const canal = cliente.channel('sonqo-' + crypto.randomUUID())
         .on('postgres_changes', { schema: 'public', table: 'mesas', event: '*' }, cambio)
@@ -34,7 +35,7 @@ export function crearServicioSupabase(url: string, clave: string) {
     },
     async retener(mesa: number, fecha: string): Promise<Retencion> {
       const credencial = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')
-      const resultado = await rpc<Resultado>('retener_mesa_horario', {
+      const resultado = await rpc<Resultado>('retener_mesa_sonqo', {
         p_mesa: mesa, p_fecha: fecha, p_credencial: credencial, p_operacion: crypto.randomUUID(),
       }, true)
       if (!resultado.vence) throw new Error('No se pudo seleccionar la mesa.')

@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { horasReserva } from '~/data/carta'
-
 export interface OpcionDia { valor: string; titulo: string; sub: string }
 
 const dia = defineModel<string>('dia', { required: true })
 const hora = defineModel<string>('hora', { required: true })
 const personas = defineModel<number>('personas', { required: true })
 
-defineProps<{ dias: OpcionDia[]; horasPasadas: string[]; maxPersonas: number; bloqueado: boolean }>()
+defineProps<{ dias: OpcionDia[]; horasDisponibles: string[]; maxPersonas: number; bloqueado: boolean }>()
 
 const chip = (activo: boolean) => activo ? 'bg-brasa text-white border-brasa' : 'bg-transparent text-crema border-linea-2 hover:border-brasa-claro'
 </script>
@@ -29,12 +27,13 @@ const chip = (activo: boolean) => activo ? 'bg-brasa text-white border-brasa' : 
     </fieldset>
 
     <fieldset :disabled="bloqueado">
-      <legend class="mb-3 text-[13px] font-semibold tracking-[2px] text-texto-3 uppercase">Hora</legend>
+      <legend class="mb-3 text-[13px] font-semibold tracking-[2px] text-texto-3 uppercase">Hora de Madrid</legend>
+      <p v-if="!horasDisponibles.length" class="text-sm text-texto-3">No quedan turnos para este día. Elige otra fecha.</p>
       <div class="grid grid-cols-5 gap-2">
         <button
-          v-for="h in horasReserva" :key="h" type="button"
+          v-for="h in horasDisponibles" :key="h" type="button"
           class="min-h-11 cursor-pointer rounded-xl border py-3 text-sm font-semibold transition-colors"
-          :class="chip(hora === h)" :aria-pressed="hora === h" :disabled="horasPasadas.includes(h)" @click="hora = h"
+          :class="chip(hora === h)" :aria-pressed="hora === h" @click="hora = h"
         >{{ h }}</button>
       </div>
     </fieldset>

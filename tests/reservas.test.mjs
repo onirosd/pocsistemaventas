@@ -19,7 +19,7 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
     $$;
     create publication supabase_realtime;
   `)
-  for (const file of ['migrations/20261202000000_reservas.sql', 'migrations/20261202000100_ventas.sql', 'migrations/20261202000200_reservas_por_hora.sql', 'migrations/20261203000000_operacion_restaurante.sql', 'migrations/20261203000100_contacto_novofood.sql', 'migrations/20261203000200_contacto_sonqo.sql', 'migrations/20261203000300_punto_venta_sonqo.sql', 'migrations/20261203000400_fotos_productos_sonqo.sql', 'migrations/20261203000500_formas_mesas_orden_carta.sql', 'seed.sql']) {
+  for (const file of ['migrations/20261202000000_reservas.sql', 'migrations/20261202000100_ventas.sql', 'migrations/20261202000200_reservas_por_hora.sql', 'migrations/20261203000000_operacion_restaurante.sql', 'migrations/20261203000100_contacto_novofood.sql', 'migrations/20261203000200_contacto_sonqo.sql', 'migrations/20261203000300_punto_venta_sonqo.sql', 'migrations/20261203000400_fotos_productos_sonqo.sql', 'migrations/20261203000500_formas_mesas_orden_carta.sql', 'migrations/20261203000600_anticipacion_reservas_sonqo.sql', 'seed.sql']) {
     await db.exec(await readFile(new URL('../supabase/' + file, import.meta.url), 'utf8'))
   }
   const clave = () => randomBytes(32).toString('hex')
@@ -99,17 +99,37 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   const confirmadaNovofood = await confirmarNovofood('prueba@novofood.test', operacionNovofood)
   assert.deepEqual(await confirmarNovofood('prueba@novofood.test', operacionNovofood), confirmadaNovofood)
   const claveSonqo = clave()
-  await horario(manana, claveSonqo, 12)
+  const retenerSonqo = (fecha, credencial) => row(
+    'select public.retener_mesa_sonqo($1, 12, $2, $3) as resultado',
+    [randomUUID(), fecha, credencial],
+  )
+  const demasiadoPronto = new Date(Math.ceil(Date.now() / 1800000) * 1800000).toISOString()
+  await assert.rejects(retenerSonqo(demasiadoPronto, clave()), /ANTICIPACION_RESERVA/)
+  const turnoSonqo = new Date(Math.ceil(Date.parse(manana) / 1800000) * 1800000).toISOString()
+  await retenerSonqo(turnoSonqo, claveSonqo)
   const operacionSonqo = randomUUID()
   const confirmarSonqo = () => row(
     "select public.confirmar_reserva_sonqo($1, 12, $2, 'Prueba Sonqo', '919 48 68 15', $3, 2, null, 'Una trona') as resultado",
-    [operacionSonqo, claveSonqo, manana],
+    [operacionSonqo, claveSonqo, turnoSonqo],
   )
   const confirmadaSonqo = await confirmarSonqo()
   assert.deepEqual(await confirmarSonqo(), confirmadaSonqo)
+  const planoSonqo = await row('select public.obtener_plano_sonqo($1) as resultado', [turnoSonqo])
+  assert.equal(planoSonqo.mesas.find(m => m.numero === 12).estado, 'reservada')
 
   const personal = randomUUID()
   await db.exec('reset role')
+  const estadoMadrid = async (inicio, estado) => (await db.query(
+    `select h.estado from public.mesas m
+      cross join lateral private.situacion_mesa_reserva(
+        jsonb_populate_record(m, jsonb_build_object('estado', $2::text)),
+        $1, '2026-12-03T15:49:00Z'::timestamptz, null, true
+      ) h where m.numero = 5`,
+    [inicio, estado],
+  )).rows[0].estado
+  assert.equal(await estadoMadrid('2026-12-03T17:00:00Z', 'ocupada'), 'ocupada')
+  assert.equal(await estadoMadrid('2026-12-03T17:00:00Z', 'por_pagar'), 'por_pagar')
+  assert.equal(await estadoMadrid('2026-12-03T17:30:00Z', 'por_pagar'), 'libre')
   assert.equal((await db.query('select correo from private.reservas where id = $1', [confirmadaNovofood.reserva])).rows[0].correo,
     'prueba@novofood.test')
   assert.deepEqual((await db.query('select correo, observaciones from private.reservas where id = $1', [confirmadaSonqo.reserva])).rows[0],

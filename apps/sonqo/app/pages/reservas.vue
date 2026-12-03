@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Datos } from '~/components/reservas/DatosCliente.vue'
-import { horasReserva } from '~/data/carta'
+import { horarios } from '~/data/carta'
 import type { Retencion } from '~/services/mesasService'
 
 useSeoMeta({ title: 'Reserva tu mesa · Sonqo Madrid', description: 'Elige fecha, hora y tu mesa en el plano del salón en tiempo real.' })
@@ -21,7 +21,7 @@ const dias = computed(() => Array.from({ length: 7 }, (_, i) => {
   return { valor: fechaMadrid.format(fecha), titulo: i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : nombre, sub: partes.find(p => p.type === 'day')?.value ?? '' }
 }))
 const dia = ref('')
-const hora = ref('21:00')
+const hora = ref('')
 const personas = ref(2)
 const datos = ref<Datos>({ nombre: '', telefono: '', email: '', observaciones: '', privacidad: false })
 const retencion = ref<Retencion | null>(null)
@@ -38,9 +38,20 @@ function instante(fecha: string, horaLocal: string) {
   return new Date(`${fecha}T${horaLocal}:00${offset}`).toISOString()
 }
 
-const inicio = computed(() => dia.value ? instante(dia.value, hora.value) : '')
-const horasPasadas = computed(() => dia.value
-  ? horasReserva.filter(h => Date.parse(instante(dia.value, h)) <= ahora.value) : [])
+const horasDisponibles = computed(() => {
+  if (!dia.value) return []
+  const diaSemana = new Date(dia.value + 'T12:00:00Z').getUTCDay()
+  const horario = horarios.find(d => d.day === diaSemana)!
+  // La reserva dura una hora y debe terminar antes del cierre.
+  const ultima = (horario.cierra - 1) * 60
+  const primera = Math.max(13, horario.abre) * 60
+  return Array.from({ length: (ultima - primera) / 30 + 1 }, (_, i) => {
+    const minutos = primera + i * 30
+    return `${Math.floor(minutos / 60)}:${minutos % 60 === 0 ? '00' : '30'}`
+  }).filter(h => Date.parse(instante(dia.value, h)) >= ahora.value + 3600000)
+})
+const inicio = computed(() => dia.value && hora.value ? instante(dia.value, hora.value) : '')
+
 const segundos = computed(() => retencion.value
   ? Math.max(0, Math.ceil((Date.parse(retencion.value.vence) - ahora.value) / 1000)) : 0)
 const seleccionada = computed(() => segundos.value ? retencion.value?.mesa ?? null : null)
@@ -50,7 +61,7 @@ const resumen = computed(() => inicio.value
     + (seleccionada.value ? ` · Mesa ${seleccionada.value}` : '')
   : '')
 const falta = computed(() => {
-  if (horasPasadas.value.includes(hora.value)) return 'Elige una hora futura'
+  if (!horasDisponibles.value.includes(hora.value)) return 'Elige un turno con una hora de anticipación'
   if (!store.conectado || store.cargando) return 'Consultando disponibilidad'
   if (!seleccionada.value) return 'Elige una mesa en el plano'
   if (!datos.value.nombre) return 'Escribe tu nombre'
@@ -61,17 +72,15 @@ const falta = computed(() => {
 
 onMounted(() => {
   dia.value = dias.value[0]?.valor ?? ''
-  if (horasPasadas.value.includes(hora.value)) {
-    const siguiente = horasReserva.find(h => !horasPasadas.value.includes(h))
-    if (siguiente) hora.value = siguiente
-    else dia.value = dias.value[1]?.valor ?? ''
-  }
   timer = setInterval(() => { reloj.value = Date.now() }, 500)
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
   if (retencion.value && segundos.value && !enviando.value) void store.cancelar(retencion.value).catch(() => {})
   store.usarHorario(null)
+})
+watch(horasDisponibles, disponibles => {
+  if (!retencion.value && !disponibles.includes(hora.value)) hora.value = disponibles[0] ?? ''
 })
 watch(inicio, valor => { if (import.meta.client) store.usarHorario(valor || null) })
 watch(segundos, (actual, anterior) => {
@@ -83,7 +92,7 @@ watch(segundos, (actual, anterior) => {
 })
 
 async function seleccionar(mesa: number) {
-  if (!inicio.value || horasPasadas.value.includes(hora.value) || enviando.value || !store.conectado || store.cargando || seleccionada.value === mesa) return
+  if (!inicio.value || !horasDisponibles.value.includes(hora.value) || enviando.value || !store.conectado || store.cargando || seleccionada.value === mesa) return
   enviando.value = true
   error.value = null
   try {
@@ -141,12 +150,12 @@ function otra() {
     <template v-else>
       <h1 class="mt-4 mb-2 font-display text-[clamp(44px,6vw,68px)] leading-none font-bold uppercase">Reserva tu mesa</h1>
       <p class="mb-10 max-w-[680px] text-lg text-texto-2">
-        Elige fecha, hora y personas, y escoge tu mesa en el plano. Cada reserva dura una hora. Los horarios son de Madrid.
+        Elige fecha, hora y personas, y escoge tu mesa en el plano. Cada reserva dura una hora y requiere al menos una hora de anticipación. Los horarios son de Madrid.
       </p>
 
       <div class="flex flex-wrap items-start gap-8">
         <form class="min-w-0 flex flex-[1_1_380px] flex-col gap-8 rounded-3xl border border-linea bg-tarjeta p-6 sm:p-8" @submit.prevent="confirmar">
-          <ReservasSelectorReserva v-model:dia="dia" v-model:hora="hora" v-model:personas="personas" :dias="dias" :horas-pasadas="horasPasadas" :max-personas="maxPersonas" :bloqueado="enviando || !!seleccionada || !store.conectado" />
+          <ReservasSelectorReserva v-model:dia="dia" v-model:hora="hora" v-model:personas="personas" :dias="dias" :horas-disponibles="horasDisponibles" :max-personas="maxPersonas" :bloqueado="enviando || !!seleccionada || !store.conectado" />
           <div class="border-t border-linea pt-6">
             <ReservasDatosCliente v-model="datos" :enviando="enviando" />
           </div>
@@ -168,7 +177,7 @@ function otra() {
         </form>
 
         <ClientOnly>
-          <ReservasPlanoMesas :mesas="store.mesas" :personas="personas" :seleccionada="seleccionada" :conectado="store.conectado" :bloqueado="enviando || store.cargando || !inicio || horasPasadas.includes(hora) || !store.conectado" @seleccionar="seleccionar" />
+          <ReservasPlanoMesas :mesas="store.mesas" :personas="personas" :seleccionada="seleccionada" :conectado="store.conectado" :bloqueado="enviando || store.cargando || !inicio || !horasDisponibles.includes(hora) || !store.conectado" @seleccionar="seleccionar" />
           <template #fallback>
             <div class="flex min-h-[420px] flex-[2_1_560px] items-center justify-center rounded-3xl border border-linea bg-noche-2 text-texto-3">
               Cargando el salón…
