@@ -1,0 +1,1 @@
+{"name":"@restaurante/ui","private":true,"type":"module","exports":"./App.vue","dependencies":{"@restaurante/api":"workspace:*","vue":"^3.5.0"}}

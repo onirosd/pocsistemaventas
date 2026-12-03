@@ -1,0 +1,19 @@
+{
+  "name": "poc-restaurante",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev:reservas": "pnpm --filter reservas dev",
+    "dev:ventas": "pnpm --filter ventas dev",
+    "build": "pnpm -r build",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@playwright/test": "1.65.2",
+    "supabase": "3.5.0"
+  }
+}
