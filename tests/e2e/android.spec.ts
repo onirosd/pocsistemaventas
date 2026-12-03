@@ -38,7 +38,11 @@ test('Ventas en Android abre la mesa 11 y el navegador recibe cada estado', asyn
   } finally {
     const [ventas] = android.contexts()[0].pages()
     if (ventas) {
-      await ventas.evaluate(() => localStorage.removeItem('restaurante-personal'))
+      await ventas.evaluate(() => {
+        Object.keys(localStorage)
+          .filter(key => key.startsWith('restaurante-personal:'))
+          .forEach(key => localStorage.removeItem(key))
+      })
       await ventas.reload()
     }
     await Promise.all([android.close(), reservas.close()])

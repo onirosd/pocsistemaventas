@@ -11,7 +11,6 @@ interface Pedido {
 interface ReservaDia { id: string; mesa: number; nombre: string; fecha: string; personas: number; estado: string }
 
 const estadoTexto = { libre: 'Libre', seleccion: 'En selección', reservada: 'Reservada', ocupada: 'Ocupada', por_pagar: 'Por pagar' }
-const estadoClase = { libre: 'bg-emerald-100', seleccion: 'bg-sky-100', reservada: 'bg-yellow-100', ocupada: 'bg-rose-100', por_pagar: 'bg-orange-100' }
 const errores: Record<string, string> = {
   CONFLICTO: 'Otra sesión seleccionó la mesa. Elige otra mesa o espera a que se libere.',
   VERSION_ANTIGUA: 'El estado de la mesa cambió. Vuelve a seleccionarla.',
@@ -26,7 +25,7 @@ export default defineComponent({
     return {
       mesas: {} as Record<number, Mesa>, elegida: 0, reloj: Date.now(), desfase: 0,
       conectado: false, generacion: 0, canal: null as RealtimeChannel | null, timer: 0,
-      ocupado: false, error: '', confirmacion: '', estadoTexto, estadoClase,
+      ocupado: false, error: '', confirmacion: '', estadoTexto,
       retencion: null as { mesa: number; clave: string; vence: string } | null,
       pendiente: null as { comando: string; parametros: Record<string, unknown> } | null,
       nombre: '', telefono: '', fecha: '', personas: 1,
@@ -43,6 +42,7 @@ export default defineComponent({
   },
   computed: {
     mesa() { return this.mesas[this.elegida] },
+    mesasLibres() { return Object.values(this.mesas).filter(mesa => this.estado(mesa) === 'libre').length },
     segundos() {
       if (!this.retencion) return 0
       return Math.max(0, Math.ceil((Date.parse(this.retencion.vence) - this.reloj - this.desfase) / 1000))
@@ -231,41 +231,56 @@ export default defineComponent({
 </script>
 
 <template>
-  <main class="mx-auto max-w-5xl px-5 py-10 text-stone-900 sm:py-16">
-    <header class="mb-9 border-b border-stone-200 pb-6">
-      <p class="mb-2 text-sm font-semibold text-emerald-800">Restaurante</p>
-      <h1 class="font-serif text-5xl">{{ staffMode ? 'Ventas' : 'Reserva tu mesa' }}</h1>
-      <p class="mt-4 text-sm text-stone-600" role="status">{{ conectado ? 'Plano conectado' : 'Plano sin conexión' }}</p>
+  <div class="shell" :class="{ 'shell--ventas': staffMode }">
+    <header class="topbar">
+      <div class="layout topbar-inner">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Restaurante</div>
+        <p class="connection" :class="{ 'connection--online': conectado }" role="status">{{ conectado ? 'Plano conectado' : 'Plano sin conexión' }}</p>
+      </div>
     </header>
+    <main class="layout workspace">
+    <div class="workspace-heading">
+      <h1>{{ staffMode ? 'Punto de venta' : 'Reserva tu mesa' }}</h1>
+      <p>{{ staffMode ? 'Consulta el salón y gestiona los pedidos por mesa.' : 'Elige una mesa del salón para completar tu reserva.' }}</p>
+    </div>
     <p v-if="error" class="mb-4 rounded-lg bg-rose-50 p-4 text-rose-900" role="alert">{{ error }}</p>
     <button v-if="pendiente" :disabled="!conectado || ocupado" class="mb-4 rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="ejecutar(pendiente.comando, pendiente.parametros)">Reintentar operación</button>
     <button v-if="pendienteVenta" :disabled="!conectado || ocupado" class="mb-4 rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="venta(pendienteVenta.comando, pendienteVenta.parametros)">Reintentar operación de venta</button>
-    <form v-if="staffMode && !personal" class="mb-6 grid max-w-sm gap-3" @submit.prevent="iniciarSesion">
+    <form v-if="staffMode && !personal" class="panel signin" @submit.prevent="iniciarSesion">
+      <h2>Acceso del personal</h2>
       <label>Correo <input v-model="email" required type="email" autocomplete="username" class="w-full rounded border p-2"></label>
       <label>Contraseña <input v-model="clavePersonal" required type="password" autocomplete="current-password" class="w-full rounded border p-2"></label>
-      <button class="rounded bg-emerald-900 p-2 text-white" :disabled="ocupado">Iniciar sesión</button>
+      <button class="action action--primary" :disabled="ocupado">Iniciar sesión</button>
     </form>
-    <div class="grid gap-8 md:grid-cols-2">
-      <section aria-label="Plano del restaurante">
-        <div class="mb-4 flex flex-wrap gap-2 text-sm">
-          <span v-for="(label, estado) in estadoTexto" :key="estado" class="rounded-full px-3 py-1" :class="estadoClase[estado]">{{ label }}</span>
+    <div class="work-grid">
+      <section class="panel plan" aria-label="Plano del restaurante">
+        <div class="panel-heading">
+          <h2>Plano del salón</h2>
+          <span v-if="conectado" class="availability">{{ mesasLibres }} {{ mesasLibres === 1 ? 'mesa libre' : 'mesas libres' }}</span>
         </div>
-        <div class="grid gap-3 rounded-2xl bg-stone-100 p-4">
-          <button v-for="m in mesas" :key="m.numero" class="min-h-24 rounded-xl p-3 text-left" :class="[estadoClase[estado(m)], elegida === m.numero && 'ring-2 ring-stone-900']"
+        <div class="floor">
+          <button v-for="m in mesas" :key="m.numero" class="table-card" :data-state="estado(m)"
             :style="{ gridColumn: m.x, gridRow: m.y }" :aria-pressed="elegida === m.numero" @click="elegir(m)">
-            <strong class="block text-lg">Mesa {{ m.numero }}</strong>
-            <span class="block text-sm">{{ m.capacidad }} personas · {{ estadoTexto[estado(m)] }}</span>
+            <strong>Mesa {{ m.numero }}</strong>
+            <span class="capacity">{{ m.capacidad }} personas</span>
+            <span class="status-chip" :data-state="estado(m)">{{ estadoTexto[estado(m)] }}</span>
           </button>
         </div>
+        <div class="legend">
+          <span v-for="(label, estado) in estadoTexto" :key="estado" :data-state="estado">{{ label }}</span>
+        </div>
       </section>
-      <section v-if="mesa" class="rounded-2xl border border-stone-200 p-5">
-        <h2 class="mb-2 font-serif text-3xl">Mesa {{ mesa.numero }}</h2>
-        <p>{{ estadoTexto[estado(mesa)] }} · Hasta {{ mesa.capacidad }} personas</p>
+      <section v-if="mesa" class="panel detail">
+        <div class="panel-heading">
+          <h2>Mesa {{ mesa.numero }}</h2>
+          <span class="status-chip" :data-state="estado(mesa)">{{ estadoTexto[estado(mesa)] }}</span>
+        </div>
+        <p class="capacity">Hasta {{ mesa.capacidad }} personas</p>
         <p v-if="confirmacion" class="mt-4 break-all text-emerald-900" role="status">Reserva confirmada. Código {{ confirmacion }}</p>
         <button v-if="(!staffMode || personal) && estado(mesa) === 'libre'" class="mt-4 rounded bg-emerald-900 px-4 py-2 text-white disabled:opacity-50"
           :disabled="!conectado || ocupado || !!pendiente || (segundos > 0 && !seleccionVigente)" @click="retener">Seleccionar mesa</button>
         <form v-if="!staffMode && retencion?.mesa === mesa.numero" class="mt-5 grid gap-3" @submit.prevent="finalizar(true)">
-          <p v-if="seleccionVigente">Tiempo restante {{ segundos }} s</p>
+          <p v-if="seleccionVigente" class="timer">Tiempo restante {{ segundos }} s</p>
           <p v-else>Selección vencida. Tus datos siguen en el formulario.</p>
           <label>Nombre <input v-model="nombre" required maxlength="120" class="w-full rounded border p-2"></label>
           <label>Teléfono <input v-model="telefono" required type="tel" class="w-full rounded border p-2"></label>
@@ -278,7 +293,7 @@ export default defineComponent({
           </div>
         </form>
         <div v-if="personal" class="mt-5 grid gap-3">
-          <p v-if="seleccionVigente">Tiempo restante {{ segundos }} s</p>
+          <p v-if="seleccionVigente" class="timer">Tiempo restante {{ segundos }} s</p>
           <div v-if="seleccionVigente || mesa.estado === 'reservada'" class="flex flex-wrap gap-2">
             <button :disabled="!conectado || ocupado || !!pendiente || !!pendienteVenta" class="rounded bg-emerald-900 px-4 py-2 text-white disabled:opacity-50" @click="abrir">
               {{ mesa.estado === 'reservada' ? 'Abrir reserva' : 'Abrir mesa' }}
@@ -286,10 +301,11 @@ export default defineComponent({
             <button v-if="seleccionVigente" :disabled="!conectado || ocupado || !!pendiente || !!pendienteVenta" class="rounded border px-4 py-2 disabled:opacity-50" @click="finalizar(false)">Cancelar selección</button>
           </div>
           <template v-if="pedido">
-            <div v-if="pedido.estado === 'abierto'" class="grid gap-2">
-              <form v-for="producto in productos" :key="producto.id + ':' + pedido.version" class="grid grid-cols-[1fr_auto_auto] items-center gap-2"
+            <h3 class="order-heading">Pedido</h3>
+            <div v-if="pedido.estado === 'abierto'" class="product-list">
+              <form v-for="producto in productos" :key="producto.id + ':' + pedido.version" class="product-row"
                 @submit.prevent="guardarCantidad($event, producto.id)">
-                <label :for="'cantidad-' + producto.id">{{ producto.nombre }} · {{ formato(producto.precio) }}</label>
+                <label :for="'cantidad-' + producto.id"><strong>{{ producto.nombre }}</strong><small>{{ formato(producto.precio) }}</small></label>
                 <input :id="'cantidad-' + producto.id" name="cantidad" :value="pedido.lineas.find(l => l.producto === producto.id)?.cantidad ?? 0"
                   type="number" min="0" max="2147483647" required class="w-16 rounded border p-1">
                 <button :disabled="!conectado || ocupado || !!pendienteVenta" class="rounded border px-2 py-1 disabled:opacity-50">Guardar</button>
@@ -298,16 +314,21 @@ export default defineComponent({
             <ul v-else class="grid gap-1">
               <li v-for="linea in pedido.lineas" :key="linea.producto">{{ linea.cantidad }} × {{ productos.find(p => p.id === linea.producto)?.nombre ?? linea.producto }}</li>
             </ul>
-            <p class="font-semibold">Total {{ formato(pedido.total) }}</p>
+            <p class="order-total"><span>Total</span> <strong>{{ formato(pedido.total) }}</strong></p>
             <button v-if="pedido.estado === 'abierto'" :disabled="!conectado || ocupado || !!pendienteVenta" class="rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="comandar('pedir_cuenta')">Pedir cuenta</button>
             <button v-if="pedido.estado === 'por_pagar'" :disabled="!conectado || ocupado || !!pendienteVenta" class="rounded bg-emerald-900 px-4 py-2 text-white disabled:opacity-50" @click="comandar('cerrar_cuenta')">Cerrar cuenta</button>
             <p v-if="pedido.venta" class="break-all text-emerald-900" role="status">Venta registrada. Código {{ pedido.venta }}</p>
           </template>
         </div>
       </section>
+      <section v-else class="panel detail detail-empty">
+        <span class="empty-mark" aria-hidden="true"></span>
+        <h2>{{ staffMode ? 'Detalle de mesa' : 'Tu reserva' }}</h2>
+        <p>{{ staffMode ? 'Selecciona una mesa del plano para ver su estado.' : 'Selecciona una mesa del plano para ver su capacidad y disponibilidad.' }}</p>
+      </section>
     </div>
-    <section v-if="personal" class="mt-8 rounded-2xl border border-stone-200 p-5">
-      <h2 class="mb-3 font-serif text-3xl">Reservas del día</h2>
+    <section v-if="personal" class="panel day">
+      <h2 class="mb-4">Reservas del día</h2>
       <form class="flex flex-wrap items-end gap-3" @submit.prevent="consultarReservas">
         <label>Fecha en Lima <input v-model="dia" required type="date" class="block rounded border p-2" @change="reservasDia = null"></label>
         <button :disabled="!conectado" class="rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50">Consultar</button>
@@ -319,5 +340,143 @@ export default defineComponent({
         </li>
       </ul>
     </section>
-  </main>
+    </main>
+  </div>
 </template>
+
+<style scoped>
+.shell {
+  --surface: #fffdfa;
+  --canvas: #f4f1ea;
+  --ink: #252b25;
+  --muted: #59645d;
+  --line: #dedfd6;
+  --accent: #245846;
+  --focus: #26765e;
+  min-height: 100dvh;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: system-ui, sans-serif;
+}
+
+.shell--ventas {
+  --surface: #ffffff;
+  --canvas: #f2f5f4;
+  --ink: #152b27;
+  --muted: #506460;
+  --line: #dce5e1;
+  --accent: #145748;
+}
+
+.layout {
+  width: min(100% - 2rem, 75rem);
+  margin-inline: auto;
+}
+
+.topbar { background: var(--surface); border-bottom: 1px solid var(--line); }
+.shell--ventas .topbar { background: #112e29; color: #fff; border-color: #112e29; }
+.topbar-inner { display: flex; align-items: center; justify-content: space-between; min-height: 4.25rem; gap: .75rem; }
+.brand { display: flex; align-items: center; gap: .65rem; font-size: 1rem; font-weight: 720; }
+.brand-mark { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px; background: var(--accent); padding: 7px; border-radius: 9px; }
+.brand-mark i { width: 5px; height: 5px; border-radius: 1px; background: #e7f4df; }
+.brand-mark i:last-child { background: #a7cfb6; }
+.connection { display: flex; align-items: center; gap: .45rem; border-radius: 999px; padding: .3rem .6rem; font-size: .75rem; font-weight: 650; color: #805125; background: #f9ebd9; white-space: nowrap; }
+.connection--online { color: #196047; background: #e3f3e8; }
+.connection::before,
+.status-chip::before,
+.legend span::before { content: ''; width: .43rem; height: .43rem; flex: 0 0 .43rem; border-radius: 50%; background: currentColor; }
+
+.workspace { padding-block: clamp(1.75rem, 4vw, 3.5rem); }
+.workspace-heading { margin-bottom: 1.65rem; }
+.workspace-heading h1 { font-family: Georgia, serif; font-size: clamp(2.4rem, 6vw, 4.25rem); letter-spacing: -.05em; font-weight: 500; line-height: 1.06; }
+.shell--ventas .workspace-heading h1 { font-family: inherit; font-size: clamp(2rem, 4.5vw, 3.3rem); font-weight: 750; }
+.workspace-heading p { margin-top: .6rem; color: var(--muted); line-height: 1.55; }
+
+.panel { min-width: 0; border: 1px solid var(--line); border-radius: 18px; padding: clamp(1rem, 2.8vw, 1.65rem); background: var(--surface); box-shadow: 0 3px 14px #18342a08; }
+.panel h2 { font-size: 1.15rem; font-weight: 740; line-height: 1.25; letter-spacing: -.025em; }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.work-grid { display: grid; align-items: start; gap: 1rem; }
+.signin { display: grid; gap: .75rem; max-width: 29rem; margin-bottom: 1rem; }
+.signin label { display: grid; gap: .3rem; }
+.signin h2 { margin-bottom: .15rem; }
+.action { border-radius: 9px; min-height: 2.65rem; padding: .55rem .85rem; font-weight: 680; }
+.action--primary { color: #fff; background: var(--accent); }
+.action:disabled { opacity: .5; }
+
+.availability { font-size: .79rem; font-weight: 670; color: var(--muted); }
+.floor {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: .65rem;
+  margin-top: .9rem;
+  padding: clamp(.55rem, 2vw, 1.2rem);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background-color: var(--canvas);
+  background-image: radial-gradient(#8a9b8e4a .75px, transparent .75px);
+  background-size: 13px 13px;
+}
+.floor:empty { min-height: 6rem; }
+.table-card {
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  min-width: 0;
+  min-height: 7.5rem;
+  gap: .18rem;
+  padding: clamp(.6rem, 2vw, 1rem);
+  text-align: left;
+  border: 1px solid var(--state-border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.table-card[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--accent); }
+.table-card:hover { background: var(--state-soft); }
+.table-card strong { font-size: clamp(1rem, 2vw, 1.23rem); line-height: 1.2; }
+.capacity { color: var(--muted); font-size: .83rem; }
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  background: var(--state-soft);
+  color: var(--state-text);
+  border-radius: 7px;
+  font-size: .72rem;
+  font-weight: 680;
+  padding: .14rem .4rem;
+}
+.table-card .status-chip { margin-top: .35rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .45rem .85rem; margin-top: .95rem; }
+.legend span { display: inline-flex; align-items: center; gap: .35rem; color: var(--state-text); font-size: .75rem; }
+[data-state='libre'] { --state-border: #b6d8c6; --state-soft: #e7f5eb; --state-text: #216044; }
+[data-state='seleccion'] { --state-border: #bad5e7; --state-soft: #e7f2fa; --state-text: #24597b; }
+[data-state='reservada'] { --state-border: #e5d39a; --state-soft: #faf2d6; --state-text: #725619; }
+[data-state='ocupada'] { --state-border: #e7bec1; --state-soft: #fcebed; --state-text: #8d3641; }
+[data-state='por_pagar'] { --state-border: #ebc7aa; --state-soft: #fbeee3; --state-text: #8a4c23; }
+
+.detail > .capacity { margin-top: .35rem; }
+.detail-empty { min-height: 16rem; display: grid; align-content: center; justify-items: center; gap: .65rem; text-align: center; }
+.detail-empty p { max-width: 24ch; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.empty-mark { background: color-mix(in srgb, var(--accent), white 90%); border: 1px solid var(--line); border-radius: 10px; height: 2.6rem; width: 2.6rem; display: grid; place-items: center; }
+.empty-mark::before { content: ''; width: 1rem; height: .8rem; border: 2px solid var(--accent); border-radius: 3px; box-shadow: -3px 0 0 -1px var(--accent), 3px 0 0 -1px var(--accent); }
+.timer { color: #24597b; background: #edf5fa; padding: .55rem .7rem; border-radius: 8px; font-size: .82rem; font-weight: 670; font-variant-numeric: tabular-nums; }
+.order-heading { font-size: .94rem; font-weight: 740; }
+.product-list { border-block: 1px solid var(--line); }
+.product-row { display: grid; grid-template-columns: minmax(0, 1fr) 3.5rem auto; align-items: center; gap: .4rem; padding-block: .65rem; }
+.product-row + .product-row { border-top: 1px solid var(--line); }
+.product-row label { display: grid; font-size: .82rem; }
+.product-row small { color: var(--muted); font-size: .74rem; }
+.product-row input { width: 100%; }
+.order-total { display: flex; align-items: center; justify-content: space-between; padding: .75rem; border-radius: 9px; background: var(--canvas); font-size: .9rem; font-weight: 660; }
+.order-total strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.day { margin-top: 1rem; }
+.panel input { min-width: 0; max-width: 100%; border-color: var(--line); border-radius: 8px; }
+.panel button:not(.table-card) { min-height: 2.55rem; }
+.shell :is(button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+@media (min-width: 48rem) {
+  .work-grid { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 1.25rem; }
+  .signin { grid-template-columns: 1fr 1fr auto; align-items: end; max-width: none; }
+  .signin h2 { grid-column: 1 / -1; }
+}
+</style>

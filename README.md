@@ -66,9 +66,20 @@ try { .\gradlew.bat assembleDebug } finally { Pop-Location }
 
 Para un celular físico, activa la depuración USB y autoriza la conexión desde el dispositivo. Para el piloto, vuelve a compilar con la URL HTTPS y la clave publicable del mismo backend que usan las dos webs.
 
-[APK local de Ventas](apps/ventas/android/app/build/outputs/apk/debug/app-debug.apk). SHA-256 `847BA0B4E4008D185540A57D105AAE79BD3588514EFD5FD68CD788542C506DC7`.
+[Copia del APK local de Ventas](apps/ventas/android/app/build/outputs/apk/debug/ventas-local.apk). SHA-256 `847BA0B4E4008D185540A57D105AAE79BD3588514EFD5FD68CD788542C506DC7`.
 
 ## Publicación
+
+El piloto usa dos Workers estáticos conectados a `main` y al mismo Supabase en la nube. Las direcciones son [Ventas](https://pocsistemaventas.diegowarthon1190.workers.dev/) y [Reservas](https://pocsistemareservas.diegowarthon1190.workers.dev/).
+
+| Worker | Comando de compilación | Comando de despliegue |
+|---|---|---|
+| Ventas | `pnpm --filter ventas build` | `npx wrangler deploy --config wrangler.jsonc` |
+| Reservas | `pnpm --filter reservas build` | `npx wrangler deploy --config apps/reservas/wrangler.jsonc` |
+
+Para generar el APK del piloto, define las dos variables `VITE_SUPABASE_*` del proyecto en la nube antes de ejecutar el build y `cap sync android`. El APK de depuración distribuido para el piloto se guarda como `ventas-piloto.apk` en la carpeta de salida de Gradle.
+
+### Publicación alternativa con Cloudflare Pages
 
 Para un proyecto nuevo de Supabase dedicado a la demo, enlaza el repositorio y aplica las migraciones con la semilla. [Migraciones de Supabase](https://supabase.com/docs/guides/deployment/database-migrations).
 
