@@ -10,7 +10,7 @@ test('Ventas en Android abre la mesa 11 y el navegador recibe cada estado', asyn
   try {
     const [ventas] = android.contexts()[0].pages()
     await ventas.reload()
-    await expect(ventas.getByText('Plano conectado')).toBeVisible()
+    await expect(ventas.getByRole('heading', { name: 'Acceso del personal' })).toBeVisible()
     await reservas.goto('http://localhost:5173')
     await expect(reservas.getByText('Plano conectado')).toBeVisible()
     await ventas.getByLabel('Correo').fill(email!)

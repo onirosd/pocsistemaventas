@@ -29,7 +29,7 @@ export default defineComponent({
       retencion: null as { mesa: number; clave: string; vence: string } | null,
       pendiente: null as { comando: string; parametros: Record<string, unknown> } | null,
       nombre: '', telefono: '', fecha: '', personas: 1,
-      email: '', clavePersonal: '', personal: false,
+      email: '', clavePersonal: '', personal: false, planoPublico: false,
       pedido: null as Pedido | null, productos: [] as Producto[],
       dia: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Lima', dateStyle: 'short' }).format(new Date()),
       reservasDia: null as ReservaDia[] | null,
@@ -41,6 +41,7 @@ export default defineComponent({
     personal(activo: boolean) { if (activo) void this.cargarCatalogo() },
   },
   computed: {
+    requiereAcceso() { return this.staffMode && !this.personal && !this.planoPublico },
     mesa() { return this.mesas[this.elegida] },
     mesasLibres() { return Object.values(this.mesas).filter(mesa => this.estado(mesa) === 'libre').length },
     segundos() {
@@ -235,10 +236,32 @@ export default defineComponent({
     <header class="topbar">
       <div class="layout topbar-inner">
         <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Restaurante</div>
-        <p class="connection" :class="{ 'connection--online': conectado }" role="status">{{ conectado ? 'Plano conectado' : 'Plano sin conexión' }}</p>
+        <div v-if="!requiereAcceso" class="topbar-actions">
+          <p class="connection" :class="{ 'connection--online': conectado }" role="status">{{ conectado ? 'Plano conectado' : 'Plano sin conexión' }}</p>
+          <button v-if="staffMode && !personal" class="topbar-login" @click="planoPublico = false; error = ''">Iniciar sesión</button>
+        </div>
       </div>
     </header>
-    <main class="layout workspace">
+    <main v-if="requiereAcceso" class="layout auth-layout">
+      <section class="auth-card">
+        <div class="auth-intro">
+          <span class="auth-label">Ventas</span>
+          <h1>Acceso del personal</h1>
+          <p>Entra para gestionar las mesas, los pedidos y el cierre de cuentas del restaurante.</p>
+        </div>
+        <form class="auth-form" @submit.prevent="iniciarSesion">
+          <h2>Iniciar sesión</h2>
+          <p v-if="error" class="auth-error" role="alert">{{ error }}</p>
+          <label for="correo-personal">Correo</label>
+          <input id="correo-personal" v-model="email" required type="email" autocomplete="username">
+          <label for="clave-personal">Contraseña</label>
+          <input id="clave-personal" v-model="clavePersonal" required type="password" autocomplete="current-password">
+          <button class="action action--primary" :disabled="ocupado">{{ ocupado ? 'Iniciando sesión…' : 'Iniciar sesión' }}</button>
+          <button type="button" class="auth-link" @click="planoPublico = true; error = ''">Ver plano</button>
+        </form>
+      </section>
+    </main>
+    <main v-else class="layout workspace">
     <div class="workspace-heading">
       <h1>{{ staffMode ? 'Punto de venta' : 'Reserva tu mesa' }}</h1>
       <p>{{ staffMode ? 'Consulta el salón y gestiona los pedidos por mesa.' : 'Elige una mesa del salón para completar tu reserva.' }}</p>
@@ -246,12 +269,6 @@ export default defineComponent({
     <p v-if="error" class="mb-4 rounded-lg bg-rose-50 p-4 text-rose-900" role="alert">{{ error }}</p>
     <button v-if="pendiente" :disabled="!conectado || ocupado" class="mb-4 rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="ejecutar(pendiente.comando, pendiente.parametros)">Reintentar operación</button>
     <button v-if="pendienteVenta" :disabled="!conectado || ocupado" class="mb-4 rounded bg-stone-900 px-4 py-2 text-white disabled:opacity-50" @click="venta(pendienteVenta.comando, pendienteVenta.parametros)">Reintentar operación de venta</button>
-    <form v-if="staffMode && !personal" class="panel signin" @submit.prevent="iniciarSesion">
-      <h2>Acceso del personal</h2>
-      <label>Correo <input v-model="email" required type="email" autocomplete="username" class="w-full rounded border p-2"></label>
-      <label>Contraseña <input v-model="clavePersonal" required type="password" autocomplete="current-password" class="w-full rounded border p-2"></label>
-      <button class="action action--primary" :disabled="ocupado">Iniciar sesión</button>
-    </form>
     <div class="work-grid">
       <section class="panel plan" aria-label="Plano del restaurante">
         <div class="panel-heading">
@@ -376,6 +393,8 @@ export default defineComponent({
 .topbar { background: var(--surface); border-bottom: 1px solid var(--line); }
 .shell--ventas .topbar { background: #112e29; color: #fff; border-color: #112e29; }
 .topbar-inner { display: flex; align-items: center; justify-content: space-between; min-height: 4.25rem; gap: .75rem; }
+.topbar-actions { display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: .4rem .8rem; }
+.topbar-login { font-size: .79rem; font-weight: 650; color: #e7f4df; text-decoration: underline; text-underline-offset: .2em; }
 .brand { display: flex; align-items: center; gap: .65rem; font-size: 1rem; font-weight: 720; }
 .brand-mark { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px; background: var(--accent); padding: 7px; border-radius: 9px; }
 .brand-mark i { width: 5px; height: 5px; border-radius: 1px; background: #e7f4df; }
@@ -396,12 +415,35 @@ export default defineComponent({
 .panel h2 { font-size: 1.15rem; font-weight: 740; line-height: 1.25; letter-spacing: -.025em; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
 .work-grid { display: grid; align-items: start; gap: 1rem; }
-.signin { display: grid; gap: .75rem; max-width: 29rem; margin-bottom: 1rem; }
-.signin label { display: grid; gap: .3rem; }
-.signin h2 { margin-bottom: .15rem; }
 .action { border-radius: 9px; min-height: 2.65rem; padding: .55rem .85rem; font-weight: 680; }
 .action--primary { color: #fff; background: var(--accent); }
 .action:disabled { opacity: .5; }
+
+.auth-layout { min-height: calc(100dvh - 4.25rem); display: grid; place-items: center; padding-block: 1.5rem; }
+.auth-card {
+  display: grid;
+  width: min(100%, 53rem);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: 0 17px 45px #16392f16;
+}
+.auth-intro {
+  padding: clamp(1.5rem, 5vw, 2.8rem);
+  background: radial-gradient(ellipse at 100% 100%, #2c6151, transparent 70%), #153a32;
+  color: #fff;
+}
+.auth-label { color: #c3e1cf; font-weight: 650; font-size: .83rem; }
+.auth-intro h1 { margin-top: .55rem; font-size: clamp(1.85rem, 5vw, 2.95rem); font-weight: 730; letter-spacing: -.05em; line-height: 1.1; }
+.auth-intro p { margin-top: .85rem; max-width: 30ch; color: #d7ecdf; font-size: .92rem; line-height: 1.55; }
+.auth-form { display: grid; gap: .45rem; align-content: center; padding: clamp(1.45rem, 5vw, 2.8rem); }
+.auth-form h2 { margin-bottom: .6rem; font-size: 1.25rem; font-weight: 730; letter-spacing: -.025em; }
+.auth-form label { margin-top: .22rem; font-size: .85rem; font-weight: 620; }
+.auth-form input { width: 100%; min-width: 0; min-height: 2.85rem; border: 1px solid #c8d5d0; border-radius: 9px; padding: .55rem .7rem; }
+.auth-form .action { min-height: 2.85rem; margin-top: .6rem; }
+.auth-link { justify-self: center; min-height: 2.7rem; color: var(--accent); font-size: .84rem; font-weight: 680; text-decoration: underline; text-underline-offset: .2em; }
+.auth-error { border-radius: 8px; padding: .55rem .65rem; background: #fcebed; color: #8d3641; font-size: .85rem; }
 
 .availability { font-size: .79rem; font-weight: 670; color: var(--muted); }
 .floor {
@@ -476,7 +518,7 @@ export default defineComponent({
 
 @media (min-width: 48rem) {
   .work-grid { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 1.25rem; }
-  .signin { grid-template-columns: 1fr 1fr auto; align-items: end; max-width: none; }
-  .signin h2 { grid-column: 1 / -1; }
+  .auth-card { grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); }
+  .auth-intro { display: grid; align-content: center; }
 }
 </style>

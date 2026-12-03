@@ -4,6 +4,7 @@ test('dos sesiones compiten por la mesa 5 y ventas recibe los cambios', async ({
   const [a, b, ventas] = await Promise.all([browser.newPage(), browser.newPage(), browser.newPage()])
   try {
     await Promise.all([a.goto('http://localhost:5173'), b.goto('http://localhost:5173'), ventas.goto('http://localhost:5174')])
+    await ventas.getByRole('button', { name: 'Ver plano' }).click()
     await Promise.all([a, b, ventas].map(page => expect(page.getByText('Plano conectado')).toBeVisible()))
     for (const page of [a, b]) await page.getByRole('button', { name: /Mesa 5/ }).click()
 
@@ -43,6 +44,8 @@ test('una reserva confirmada se abre y se cierra desde ventas', async ({ browser
   const [reservas, ventas] = await Promise.all([browser.newPage(), browser.newPage()])
   try {
     await ventas.goto('http://localhost:5174')
+    await expect(ventas.getByRole('heading', { name: 'Acceso del personal' })).toBeVisible()
+    await expect(ventas.getByRole('region', { name: 'Plano del restaurante' })).toHaveCount(0)
     await ventas.getByLabel('Correo').fill(email!)
     await ventas.getByLabel('Contraseña').fill(password!)
     await ventas.getByRole('button', { name: 'Iniciar sesión' }).click()
@@ -87,6 +90,7 @@ test('reconexión y 30 actualizaciones remotas en la red local', async ({ browse
   const [reservas, ventas] = await Promise.all([browser.newPage(), browser.newPage()])
   try {
     await Promise.all([reservas.goto('http://localhost:5173'), ventas.goto('http://localhost:5174')])
+    await ventas.getByRole('button', { name: 'Ver plano' }).click()
     await Promise.all([reservas, ventas].map(page => expect(page.getByText('Plano conectado')).toBeVisible()))
     await reservas.getByRole('button', { name: /Mesa 12.*Libre/ }).click()
     const seleccionar = reservas.getByRole('button', { name: 'Seleccionar mesa' })
