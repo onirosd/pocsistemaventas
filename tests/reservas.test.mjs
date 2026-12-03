@@ -19,7 +19,7 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
     $$;
     create publication supabase_realtime;
   `)
-  for (const file of ['migrations/20261202000000_reservas.sql', 'migrations/20261202000100_ventas.sql', 'migrations/20261202000200_reservas_por_hora.sql', 'migrations/20261203000000_operacion_restaurante.sql', 'seed.sql']) {
+  for (const file of ['migrations/20261202000000_reservas.sql', 'migrations/20261202000100_ventas.sql', 'migrations/20261202000200_reservas_por_hora.sql', 'migrations/20261203000000_operacion_restaurante.sql', 'migrations/20261203000100_contacto_novofood.sql', 'migrations/20261203000200_contacto_sonqo.sql', 'migrations/20261203000300_punto_venta_sonqo.sql', 'migrations/20261203000400_fotos_productos_sonqo.sql', 'migrations/20261203000500_formas_mesas_orden_carta.sql', 'seed.sql']) {
     await db.exec(await readFile(new URL('../supabase/' + file, import.meta.url), 'utf8'))
   }
   const clave = () => randomBytes(32).toString('hex')
@@ -42,6 +42,7 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   await assert.rejects(db.exec('select * from private.reservas'), /permission denied/)
   await assert.rejects(db.exec('select public.listar_reservas_dia(current_date)'), /permission denied/)
   await assert.rejects(db.exec('select public.panel_vendedor()'), /permission denied/)
+  await assert.rejects(db.exec('select public.salon_sonqo()'), /permission denied/)
   await assert.rejects(db.exec("select public.guardar_producto(null, 'Prueba', 100, true)"), /permission denied/)
   assert.equal((await cancelar(primera)).mesa.vence, null)
 
@@ -87,8 +88,32 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   await confirmar(randomUUID(), otroHorario, 2, despues)
   await cancelar(horarioAnterior)
 
+  const claveNovofood = clave()
+  await horario(antes, claveNovofood)
+  const confirmarNovofood = (correo, operacion = randomUUID()) => row(
+    "select public.confirmar_reserva_novofood($1, 5, $2, 'Prueba NovoFood', '999888777', $3, 2, $4) as resultado",
+    [operacion, claveNovofood, antes, correo],
+  )
+  await assert.rejects(confirmarNovofood('sin-arroba'), /DATOS_INVALIDOS/)
+  const operacionNovofood = randomUUID()
+  const confirmadaNovofood = await confirmarNovofood('prueba@novofood.test', operacionNovofood)
+  assert.deepEqual(await confirmarNovofood('prueba@novofood.test', operacionNovofood), confirmadaNovofood)
+  const claveSonqo = clave()
+  await horario(manana, claveSonqo, 12)
+  const operacionSonqo = randomUUID()
+  const confirmarSonqo = () => row(
+    "select public.confirmar_reserva_sonqo($1, 12, $2, 'Prueba Sonqo', '919 48 68 15', $3, 2, null, 'Una trona') as resultado",
+    [operacionSonqo, claveSonqo, manana],
+  )
+  const confirmadaSonqo = await confirmarSonqo()
+  assert.deepEqual(await confirmarSonqo(), confirmadaSonqo)
+
   const personal = randomUUID()
   await db.exec('reset role')
+  assert.equal((await db.query('select correo from private.reservas where id = $1', [confirmadaNovofood.reserva])).rows[0].correo,
+    'prueba@novofood.test')
+  assert.deepEqual((await db.query('select correo, observaciones from private.reservas where id = $1', [confirmadaSonqo.reserva])).rows[0],
+    { correo: null, observaciones: 'Una trona' })
   await db.query('insert into auth.users values ($1)', [personal])
   await db.query('insert into private.personal values ($1)', [personal])
   await db.exec(`
@@ -191,4 +216,26 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   assert.equal(await row('select public.consultar_pedido($1) as resultado', [nuevaMesa11.id]), null)
   await assert.rejects(row('select public.pedir_cuenta($1, $2, 0) as resultado',
     [randomUUID(), nuevaMesa11.id]), /PEDIDO_OTRO_VENDEDOR/)
+
+  const operar = (comando, datos, operacion = randomUUID()) =>
+    row('select public.operar_pos_sonqo($1, $2, $3) as resultado', [comando, operacion, datos])
+  const sonqo = await operar('abrir', { mesa: 12, comensales: 3 })
+  assert.equal(sonqo.comensales, 3)
+  await operar('ajustar', { pedido: sonqo.id, version: 0, producto: 1, cantidad: 2 })
+  const anotado = await operar('anotar', { pedido: sonqo.id, version: 1, producto: 1, nota: 'Sin hielo' })
+  assert.equal(anotado.lineas[0].nota, 'Sin hielo')
+  await operar('pedir', { pedido: sonqo.id, version: 2 })
+  await operar('volver', { pedido: sonqo.id, version: 3 })
+  await operar('pedir', { pedido: sonqo.id, version: 4 })
+  const opCobro = randomUUID()
+  const cobrado = await operar('cerrar', { pedido: sonqo.id, version: 5, metodo: 'bizum' }, opCobro)
+  assert.deepEqual(await operar('cerrar', { pedido: sonqo.id, version: 5, metodo: 'bizum' }, opCobro), cobrado)
+  const salonSonqo = await row('select public.salon_sonqo() as resultado')
+  assert.equal(salonSonqo.ventas.find(v => v.id === cobrado.venta).metodo, 'bizum')
+  assert.equal(salonSonqo.mesas.find(m => m.numero === 12).estado, 'libre')
+  assert.equal(salonSonqo.moneda, 'PEN')
+  const foto = 'https://example.com/producto.png'
+  await db.query('select public.guardar_producto_sonqo(null, $1, 1500, true, $2, $3)', ['Producto con foto', 'brasa', foto])
+  const conFoto = await row('select public.salon_sonqo() as resultado')
+  assert.equal(conFoto.productos.find(p => p.nombre === 'Producto con foto').foto, foto)
 })

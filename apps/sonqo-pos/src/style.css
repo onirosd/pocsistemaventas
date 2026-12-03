@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+/* Mismos tokens que la web de reservas (sonqo-web) para que ventas y reservas se vean como un solo sistema */
+@theme {
+  --color-noche: #0E0D0B;
+  --color-noche-2: #151210;
+  --color-tarjeta: #1C1816;
+  --color-tarjeta-2: #241F1C;
+  --color-linea: #2E2724;
+  --color-linea-2: #4A3F3A;
+  --color-crema: #F5EFE8;
+  --color-texto-2: #BDB3AA;
+  --color-texto-3: #A69C93;
+  --color-nav: #D2C8BF;
+
+  --color-brasa: #D42A24;
+  --color-brasa-oscuro: #B0211C;
+  --color-brasa-claro: #F0443C;
+  --color-oro: #F5C04A;
+  --color-tinta: #140F0D;
+  --color-vivo: #4CC27A;
+  --color-vivo-texto: #A8D9B8;
+
+  /* Estados de mesa: fondo / borde / texto */
+  --color-libre-bg: #16241B;
+  --color-libre-bd: #3FA66B;
+  --color-libre-tx: #CFEBD9;
+  --color-seleccion-bg: #142233;
+  --color-seleccion-bd: #4A90D9;
+  --color-seleccion-tx: #C9DEF5;
+  --color-reservada-bg: #2A2213;
+  --color-reservada-bd: #B98B2E;
+  --color-reservada-tx: #E9D29B;
+  --color-ocupada-bg: #2A1515;
+  --color-ocupada-bd: #D9534F;
+  --color-ocupada-tx: #F2C0BE;
+  --color-pagar-bg: #2B1A0C;
+  --color-pagar-bd: #E8873A;
+  --color-pagar-tx: #F6CDA8;
+
+  --font-display: "Oswald", "Arial Narrow", sans-serif;
+  --font-sans: "Montserrat", system-ui, sans-serif;
+
+  --animate-parpadeo: parpadeo 1.4s infinite;
+  --animate-entrar: entrar .25s ease-out;
+  --animate-subir: subir .3s cubic-bezier(.2,.8,.2,1);
+  --animate-latido: latido 2s infinite;
+
+  @keyframes parpadeo { 50% { opacity: .25; } }
+  @keyframes entrar { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes subir { from { transform: translateY(100%); } to { transform: none; } }
+  @keyframes latido {
+    0% { box-shadow: 0 0 0 0 rgb(232 135 58 / .55); }
+    70% { box-shadow: 0 0 0 12px rgb(232 135 58 / 0); }
+    100% { box-shadow: 0 0 0 0 rgb(232 135 58 / 0); }
+  }
+}
+
+html, body { margin: 0; background: var(--color-noche); color: var(--color-crema); font-family: var(--font-sans); }
+button { font-family: inherit; }
+.scroll-fino { scrollbar-width: thin; scrollbar-color: var(--color-linea-2) transparent; }

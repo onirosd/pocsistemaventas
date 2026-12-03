@@ -1,8 +1,11 @@
 {
   "name": "pocsistemaventas",
   "compatibility_date": "2026-11-29",
+  "build": {
+    "command": "pnpm --filter sonqo-pos build"
+  },
   "assets": {
-    "directory": "./apps/ventas/dist",
+    "directory": "./apps/sonqo-pos/dist",
     "not_found_handling": "single-page-application"
   }
 }
