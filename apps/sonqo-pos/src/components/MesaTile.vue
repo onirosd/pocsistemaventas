@@ -19,7 +19,7 @@ const tiempo = computed(() => (props.mesa.abiertaEn ? transcurrido(props.mesa.ab
     class="relative flex min-h-[148px] cursor-pointer flex-col justify-between border-2 p-4 text-left transition-[transform,background-color,border-color,box-shadow] duration-300 hover:-translate-y-0.5"
     :class="[e.tarjeta, mesa.forma === 'redonda' ? 'aspect-square w-full max-w-48 justify-self-center rounded-full' : mesa.forma === 'rectangular' ? 'rounded-xl' : 'aspect-square w-full max-w-48 justify-self-center rounded-xl', seleccionada && 'ring-4 ring-crema/80 ring-offset-2 ring-offset-noche', mesa.estado === 'por_pagar' && 'animate-latido']"
     :aria-pressed="seleccionada"
-    :aria-label="`Mesa ${mesa.numero}, ${e.label}`"
+    :aria-label="`Mesa ${mesa.numero}, ${e.label}${mesa.reserva ? `, reserva a las ${mesa.reserva.hora}` : ''}`"
     @click="$emit('elegir')"
   >
     <div class="flex items-start justify-between gap-2">
@@ -39,7 +39,7 @@ const tiempo = computed(() => (props.mesa.abiertaEn ? transcurrido(props.mesa.ab
       <template v-else-if="mesa.estado === 'seleccion'">
         <p class="font-semibold">Cliente web eligiendo…</p>
       </template>
-      <p v-else-if="mesa.reserva" class="font-semibold">Próxima reserva · {{ mesa.reserva.hora }}</p>
+      <p v-if="mesa.reserva && mesa.estado !== 'reservada'" class="mt-1 font-semibold">Reserva a las {{ mesa.reserva.hora }}</p>
       <p class="mt-1.5 text-[11px] font-bold tracking-[1.5px] uppercase">{{ e.label }}</p>
     </div>
   </button>

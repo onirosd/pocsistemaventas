@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Restaurante Ventas</string>
-    <string name="title_activity_main">Restaurante Ventas</string>
+    <string name="app_name">Sonqo POS</string>
+    <string name="title_activity_main">Sonqo POS</string>
     <string name="package_name">pe.restaurante.poc.ventas</string>
     <string name="custom_url_scheme">pe.restaurante.poc.ventas</string>
 </resources>

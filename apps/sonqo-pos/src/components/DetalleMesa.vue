@@ -59,6 +59,8 @@ watch(() => props.mesa.numero, () => {
   confirmacion.value = null
 }, { immediate: true })
 
+watch(() => props.mesa.reserva?.id, () => { confirmacion.value = null })
+
 function cobrar() {
   if (!puedeCobrar.value) return
   pos.cobrar(props.mesa.numero, metodo.value)
@@ -103,7 +105,8 @@ function cobrar() {
           Un cliente está eligiendo esta mesa. Espera a que termine la selección.
         </p>
         <p v-if="mesa.estado === 'libre' && mesa.reserva" class="rounded-2xl border border-reservada-bd bg-reservada-bg px-4 py-3 text-sm text-reservada-tx">
-          Próxima reserva a las {{ mesa.reserva.hora }}.
+          Reserva a las {{ mesa.reserva.hora }}.
+          {{ mesa.reservaBloquea ? 'La mesa está protegida para esa reserva.' : 'Puedes abrir la mesa. Ten en cuenta la hora de la reserva.' }}
         </p>
         <div>
           <p class="mb-3 text-[13px] font-semibold tracking-[2px] text-texto-3 uppercase">Comensales</p>
@@ -202,8 +205,8 @@ function cobrar() {
 
       <fieldset class="flex min-w-0 flex-col gap-2 disabled:opacity-60" :disabled="pos.ocupado || !pos.conectado || !!confirmacion">
         <template v-if="mesa.estado === 'libre'">
-          <button type="button" class="min-h-14 cursor-pointer rounded-full bg-brasa text-lg font-bold text-white transition hover:bg-brasa-oscuro" @click="mesa.reserva ? confirmacion = 'forzar' : pos.abrirMesa(mesa.numero, comensales)">
-            {{ mesa.reserva ? 'Revisar apertura forzada' : `Abrir mesa · ${comensales} ${comensales === 1 ? 'comensal' : 'comensales'}` }}
+          <button type="button" class="min-h-14 cursor-pointer rounded-full bg-brasa text-lg font-bold text-white transition hover:bg-brasa-oscuro" @click="mesa.reservaBloquea ? confirmacion = 'forzar' : pos.abrirMesa(mesa.numero, comensales)">
+            {{ mesa.reservaBloquea ? 'Revisar apertura forzada' : `Abrir mesa · ${comensales} ${comensales === 1 ? 'comensal' : 'comensales'}` }}
           </button>
         </template>
 

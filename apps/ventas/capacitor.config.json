@@ -1,5 +1,5 @@
 {
   "appId": "pe.restaurante.poc.ventas",
-  "appName": "Restaurante Ventas",
-  "webDir": "dist"
+  "appName": "Sonqo POS",
+  "webDir": "../sonqo-pos/dist"
 }

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { categorias, type Producto } from '@/data/catalogo'
 import { configurarMoneda, dinero, hora } from '@/lib/formato'
+import { avisoReserva } from '@/lib/avisoReserva'
 import { rpc, supabase } from '@/services/sync'
 
 export type EstadoMesa = 'libre' | 'seleccion' | 'reservada' | 'ocupada' | 'por_pagar'
@@ -13,7 +14,7 @@ export interface Reserva {
 export type FormaMesa = 'cuadrada' | 'rectangular' | 'redonda'
 export interface Mesa {
   numero: number; capacidad: number; zona: string; forma: FormaMesa; activa: boolean; estado: EstadoMesa
-  abiertaEn?: number; comensales?: number; reserva?: Reserva
+  abiertaEn?: number; comensales?: number; reserva?: Reserva; reservaBloquea: boolean
 }
 export interface ItemPedido { productoId: string; nombre: string; precio: number; cantidad: number; nota?: string }
 export interface Venta { id: string; mesa: number; total: number; metodo: MetodoPago | 'sin_registro'; fecha: number; items: number; moneda: string }
@@ -26,7 +27,7 @@ interface Pedido {
 }
 interface Salon {
   vendedor: string; moneda: string
-  mesas: (Omit<Mesa, 'estado'> & { estado: Exclude<EstadoMesa, 'seleccion'>; vence: string | null })[]
+  mesas: (Omit<Mesa, 'estado' | 'reservaBloquea'> & { estado: Exclude<EstadoMesa, 'seleccion'>; vence: string | null })[]
   productos: { id: number; nombre: string; precio: number; categoria: string; activo: boolean; foto: string | null; orden_carta: number | null }[]
   reservas: (Omit<Reserva, 'hora' | 'origen'> & { mesa: number })[]
   ventas: (Omit<Venta, 'fecha' | 'metodo'> & { fecha: string; metodo: MetodoPago | null })[]
@@ -66,11 +67,12 @@ export const usePos = defineStore('pos', () => {
     ({ ...r, hora: hora(new Date(r.fecha)), origen: 'web' })
   const mesas = computed<Mesa[]>(() => salon.value?.mesas.map(m => {
     const pedido = salon.value?.pedidos.find(p => p.mesa === m.numero)
-    const proxima = salon.value?.reservas.find(r => r.mesa === m.numero && Date.parse(r.fecha) <= ahora.value + 1800000)
+    const proxima = salon.value?.reservas.find(r => r.mesa === m.numero && avisoReserva(r.fecha, ahora.value).visible)
     return {
       ...m, estado: m.estado === 'libre' && m.vence && Date.parse(m.vence) > ahora.value ? 'seleccion' : m.estado,
       abiertaEn: pedido ? Date.parse(pedido.abierto_en) : undefined, comensales: pedido?.comensales ?? undefined,
       reserva: proxima ? reservarVista(proxima) : undefined,
+      reservaBloquea: proxima ? avisoReserva(proxima.fecha, ahora.value).bloquea : false,
     }
   }) ?? [])
   const mesasActivas = computed(() => mesas.value.filter(m => m.activa))
@@ -94,7 +96,7 @@ export const usePos = defineStore('pos', () => {
   const puedeEditar = (n: number) => Boolean(pedido(n))
   const totalMesa = (n: number) => (pedido(n)?.total ?? 0) / 100
   const unidadesMesa = (n: number) => (pedidos.value[n] ?? []).reduce((s, i) => s + i.cantidad, 0)
-  const libres = computed(() => mesasActivas.value.filter(m => m.estado === 'libre' && !m.reserva).length)
+  const libres = computed(() => mesasActivas.value.filter(m => m.estado === 'libre' && !m.reservaBloquea).length)
   const enCurso = computed(() => salon.value?.pedidos.filter(p => p.estado === 'abierto').length ?? 0)
   const porCobrar = computed(() => salon.value?.pedidos.filter(p => p.estado === 'por_pagar').length ?? 0)
   const ventasMonedaActual = computed(() => ventas.value.filter(v => v.moneda === salon.value?.moneda))
@@ -150,7 +152,10 @@ export const usePos = defineStore('pos', () => {
     if (!actual) return false
     const datos: Record<string, unknown> = { mesa: n, comensales }
     if (actual.estado === 'reservada' && actual.reserva) datos.reserva = actual.reserva.id
-    if (forzar && actual.reserva) datos.forzar = actual.reserva.id
+    if (forzar) {
+      if (!actual.reserva || !actual.reservaBloquea) return false
+      datos.forzar = actual.reserva.id
+    }
     return ejecutar(() => operar('abrir', datos), forzar ? `Reserva cancelada · Mesa ${n} abierta` : `Mesa ${n} abierta`)
   }
   const agregar = (n: number, p: Producto) => operarPedido(n, 'ajustar', {
