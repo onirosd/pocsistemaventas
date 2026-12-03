@@ -30,7 +30,7 @@ export default defineComponent({
       pendiente: null as { comando: string; parametros: Record<string, unknown> } | null,
       nombre: '', telefono: '', fecha: '', personas: 1,
       email: '', clavePersonal: '', personal: false, planoPublico: false,
-      pedido: null as Pedido | null, productos: [] as Producto[],
+      pedido: null as Pedido | null, productos: [] as Producto[], cantidades: {} as Record<number, number | string>,
       dia: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Lima', dateStyle: 'short' }).format(new Date()),
       reservasDia: null as ReservaDia[] | null,
       pendienteVenta: null as { comando: string; parametros: Record<string, unknown> } | null,
@@ -39,6 +39,10 @@ export default defineComponent({
   watch: {
     'mesa.version'() { if (this.personal && !this.ocupado) void this.cargarPedido() },
     personal(activo: boolean) { if (activo) void this.cargarCatalogo() },
+    pedido(actual: Pedido | null, anterior: Pedido | null) {
+      if (actual?.id === anterior?.id && actual?.version === anterior?.version) return
+      this.cantidades = Object.fromEntries(actual?.lineas.map(linea => [linea.producto, linea.cantidad]) ?? [])
+    },
   },
   computed: {
     requiereAcceso() { return this.staffMode && !this.personal && !this.planoPublico },
@@ -320,10 +324,11 @@ export default defineComponent({
           <template v-if="pedido">
             <h3 class="order-heading">Pedido</h3>
             <div v-if="pedido.estado === 'abierto'" class="product-list">
-              <form v-for="producto in productos" :key="producto.id + ':' + pedido.version" class="product-row"
+              <form v-for="producto in productos" :key="producto.id" class="product-row"
                 @submit.prevent="guardarCantidad($event, producto.id)">
                 <label :for="'cantidad-' + producto.id"><strong>{{ producto.nombre }}</strong><small>{{ formato(producto.precio) }}</small></label>
-                <input :id="'cantidad-' + producto.id" name="cantidad" :value="pedido.lineas.find(l => l.producto === producto.id)?.cantidad ?? 0"
+                <input :id="'cantidad-' + producto.id" name="cantidad" :value="cantidades[producto.id] ?? 0"
+                  @input="cantidades[producto.id] = ($event.target as HTMLInputElement).value"
                   type="number" min="0" max="2147483647" required class="w-16 rounded border p-1">
                 <button :disabled="!conectado || ocupado || !!pendienteVenta" class="rounded border px-2 py-1 disabled:opacity-50">Guardar</button>
               </form>
