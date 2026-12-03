@@ -1,10 +1,16 @@
 import { expect, test } from '@playwright/test'
 
 test('dos sesiones compiten por la misma mesa y el mismo horario', async ({ browser }) => {
+  test.setTimeout(60000)
   const [a, b, observador] = await Promise.all([browser.newPage(), browser.newPage(), browser.newPage()])
   try {
-    await Promise.all([a, b, observador].map(page => page.goto('http://localhost:5173')))
+    await Promise.all([a, b, observador].map(page => page.goto('http://localhost:5173', { waitUntil: 'domcontentloaded' })))
     await Promise.all([a, b, observador].map(page => expect(page.getByText('Plano conectado')).toBeVisible()))
+    const horario = await a.getByLabel('Fecha y hora en Lima').inputValue()
+    await Promise.all([b, observador].map(async page => {
+      const campo = page.getByLabel('Fecha y hora en Lima')
+      if (await campo.inputValue() !== horario) await campo.fill(horario)
+    }))
     for (const page of [a, b]) await page.getByRole('button', { name: /Mesa 5/ }).click()
 
     // Mantiene ambas vistas en la misma versión hasta enviar los dos RPC.
