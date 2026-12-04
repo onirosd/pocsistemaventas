@@ -1,0 +1,5 @@
+{
+  "appId": "pe.restaurante.poc.ventas.dev",
+  "appName": "Sonqo POS Dev",
+  "server": { "androidScheme": "http" }
+}

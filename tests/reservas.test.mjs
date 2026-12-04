@@ -19,7 +19,7 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
     $$;
     create publication supabase_realtime;
   `)
-  for (const file of ['migrations/20261202000000_reservas.sql', 'migrations/20261202000100_ventas.sql', 'migrations/20261202000200_reservas_por_hora.sql', 'migrations/20261203000000_operacion_restaurante.sql', 'migrations/20261203000100_contacto_novofood.sql', 'migrations/20261203000200_contacto_sonqo.sql', 'migrations/20261203000300_punto_venta_sonqo.sql', 'migrations/20261203000400_fotos_productos_sonqo.sql', 'migrations/20261203000500_formas_mesas_orden_carta.sql', 'migrations/20261203000600_anticipacion_reservas_sonqo.sql', 'seed.sql']) {
+  for (const file of ['migrations/20261202000000_reservas.sql', 'migrations/20261202000100_ventas.sql', 'migrations/20261202000200_reservas_por_hora.sql', 'migrations/20261203000000_operacion_restaurante.sql', 'migrations/20261203000100_contacto_novofood.sql', 'migrations/20261203000200_contacto_sonqo.sql', 'migrations/20261203000300_punto_venta_sonqo.sql', 'migrations/20261203000400_fotos_productos_sonqo.sql', 'migrations/20261203000500_formas_mesas_orden_carta.sql', 'migrations/20261203000600_anticipacion_reservas_sonqo.sql', 'migrations/20261204000000_turnos_mesa_sonqo.sql', 'migrations/20261204000100_seleccion_mesa_sonqo.sql', 'migrations/20261204000200_limite_retencion_reservas.sql', 'migrations/20261204000300_visibilidad_retencion_sonqo.sql', 'migrations/20261204000400_pagos_divididos_sonqo.sql', 'seed.sql']) {
     await db.exec(await readFile(new URL('../supabase/' + file, import.meta.url), 'utf8'))
   }
   const clave = () => randomBytes(32).toString('hex')
@@ -34,7 +34,7 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   const operacion = randomUUID()
   const seleccion = await retener(operacion, 0, primera)
   assert.equal(seleccion.mesa.version, 1)
-  assert.equal(Date.parse(seleccion.mesa.vence) - Date.parse(seleccion.ahora), 120000)
+  assert.equal(Date.parse(seleccion.mesa.vence) - Date.parse(seleccion.ahora), 90000)
   assert.deepEqual(await retener(operacion, 0, primera), seleccion)
   await assert.rejects(retener(operacion, 1, primera), /OPERACION_REUTILIZADA/)
   await assert.rejects(retener(randomUUID(), 0, clave()), /CONFLICTO/)
@@ -114,6 +114,10 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   )
   const confirmadaSonqo = await confirmarSonqo()
   assert.deepEqual(await confirmarSonqo(), confirmadaSonqo)
+  const turnos = await row('select public.turnos_mesa_sonqo(12, $1) as resultado',
+    [[turnoSonqo, new Date(Date.parse(turnoSonqo) + 3600000).toISOString()]])
+  assert.equal(turnos.length, 1)
+  assert.equal(Date.parse(turnos[0]), Date.parse(turnoSonqo) + 3600000)
   const planoSonqo = await row('select public.obtener_plano_sonqo($1) as resultado', [turnoSonqo])
   assert.equal(planoSonqo.mesas.find(m => m.numero === 12).estado, 'reservada')
 
@@ -258,4 +262,39 @@ test('reservas, ventas, idempotencia, expiración y permisos en PostgreSQL', asy
   await db.query('select public.guardar_producto_sonqo(null, $1, 1500, true, $2, $3)', ['Producto con foto', 'brasa', foto])
   const conFoto = await row('select public.salon_sonqo() as resultado')
   assert.equal(conFoto.productos.find(p => p.nombre === 'Producto con foto').foto, foto)
+
+  const llaveMovil = clave()
+  const elegirMovil = (secret) => row('select public.elegir_mesa_sonqo($1, 12, $2) as resultado', [randomUUID(), secret])
+  const apartada = await elegirMovil(llaveMovil)
+  await assert.rejects(elegirMovil(clave()), /CONFLICTO/)
+  await assert.rejects(operar('abrir', { mesa: 12, comensales: 2 }), /CONFLICTO/)
+  const turnoMovil = new Date(Date.parse(turnoSonqo) + 2 * 3600000).toISOString()
+  const disponibles = await row('select public.turnos_mesa_sonqo(12, $1, $2) as resultado', [[turnoMovil], llaveMovil])
+  assert.equal(Date.parse(disponibles[0]), Date.parse(turnoMovil))
+  const fijada = await row('select public.fijar_turno_sonqo($1, 12, $2, $3) as resultado', [randomUUID(), turnoMovil, llaveMovil])
+  assert.equal(fijada.vence, apartada.vence)
+  const paraVisitantes = await row('select public.obtener_plano_sonqo(null) as resultado')
+  assert.equal(paraVisitantes.mesas.find(m => m.numero === 12).vence, apartada.vence)
+  const protegido = await row('select public.salon_sonqo() as resultado')
+  assert.equal(protegido.mesas.find(m => m.numero === 12).vence, apartada.vence)
+  await assert.rejects(operar('abrir', { mesa: 12, comensales: 2 }), /CONFLICTO/)
+  await row('select public.cancelar_retencion($1, 12, $2) as resultado', [randomUUID(), llaveMovil])
+  const reabierta = await operar('abrir', { mesa: 12, comensales: 2 })
+  await operar('ajustar', { pedido: reabierta.id, version: 0, producto: 1, cantidad: 2 })
+  const cuenta = await operar('pedir', { pedido: reabierta.id, version: 1 })
+  const pago = { metodo: 'tarjeta', importe: 200, moneda_original: 'USD', importe_original: 220 }
+  const cierreDividido = { pedido: reabierta.id, version: cuenta.version }
+  await assert.rejects(operar('cerrar', { ...cierreDividido, pagos: [pago] }), /PAGOS_NO_COINCIDEN/)
+  await assert.rejects(operar('cerrar', { ...cierreDividido, pagos: [{ ...pago, importe: -200 }] }), /PAGOS_INVALIDOS/)
+  assert.equal((await row('select public.salon_sonqo() as resultado')).mesas.find(m => m.numero === 12).estado, 'por_pagar')
+  const pagos = [pago, { metodo: 'efectivo', importe: cuenta.total - 200 }]
+  const operacionDividida = randomUUID()
+  const dividida = await operar('cerrar', { ...cierreDividido, pagos }, operacionDividida)
+  assert.deepEqual(await operar('cerrar', { ...cierreDividido, pagos }, operacionDividida), dividida)
+  const salonConPagos = await row('select public.salon_sonqo() as resultado')
+  const ventaDividida = salonConPagos.ventas.find(v => v.id === dividida.venta)
+  assert.deepEqual(ventaDividida.pagos, pagos)
+  assert.equal(ventaDividida.detalle[0].cantidad, 2)
+  assert.equal(ventaDividida.total, cuenta.total)
+  assert.equal(salonConPagos.mesas.find(m => m.numero === 12).estado, 'libre')
 })

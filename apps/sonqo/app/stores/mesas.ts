@@ -91,8 +91,10 @@ export const useMesasStore = defineStore('mesas', () => {
   return {
     mesas, conectado, cargando, errorPlano, aviso, libres, desfase, fechaConsultada: fecha, conectar, desconectar, usarHorario,
     actualizar,
-    retener: (mesa: number, inicio: string) => obtenerServicio().retener(mesa, inicio),
+    turnos: (mesa: Retencion, turnos: string[]) => obtenerServicio().turnos(mesa, turnos),
+    retener: (mesa: number, inicio: string | null, previa?: Retencion) => obtenerServicio().retener(mesa, inicio, previa),
     cancelar: (mesa: Retencion) => obtenerServicio().cancelar(mesa),
+    cancelarAlSalir: (mesa: Retencion) => obtenerServicio().cancelarAlSalir(mesa),
     reservar: (mesa: Retencion, personas: number, contacto: Contacto, operacion: string) =>
       obtenerServicio().reservar(mesa, personas, contacto, operacion),
   }

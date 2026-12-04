@@ -4,6 +4,7 @@ import { usePos, type Mesa, type MetodoPago } from '@/stores/pos'
 import { ESTADOS } from '@/lib/estados'
 import { dinero, transcurrido } from '@/lib/formato'
 import Icono from './Icono.vue'
+import CobroModal from './CobroModal.vue'
 
 const props = defineProps<{ mesa: Mesa; modoCarta: boolean }>()
 const emit = defineEmits<{ cerrar: []; carta: [] }>()
@@ -37,6 +38,7 @@ async function guardarNota() {
 
 // Cobro
 const metodo = ref<MetodoPago>('tarjeta')
+const dividiendoCuenta = ref(false)
 const recibido = ref<number | null>(null)
 const cambio = computed(() => (recibido.value ?? 0) - total.value)
 const rapidos = computed(() => {
@@ -55,6 +57,7 @@ watch(() => props.mesa.numero, () => {
   comensales.value = Math.min(2, props.mesa.capacidad)
   metodo.value = 'tarjeta'
   recibido.value = null
+  dividiendoCuenta.value = false
   editandoNota.value = null
   confirmacion.value = null
 }, { immediate: true })
@@ -235,6 +238,8 @@ function cobrar() {
           <button type="button" class="min-h-14 cursor-pointer rounded-full bg-brasa text-lg font-bold text-white transition hover:bg-brasa-oscuro disabled:cursor-not-allowed disabled:opacity-40" :disabled="!puedeCobrar" @click="cobrar">
             Cobrar {{ dinero(total) }} y cerrar
           </button>
+          <button type="button" class="min-h-12 cursor-pointer rounded-full border border-pagar-bd bg-pagar-bg font-semibold text-pagar-tx"
+            :disabled="total <= 0" @click="dividiendoCuenta = true">Dividir cuenta</button>
           <button type="button" class="min-h-12 cursor-pointer rounded-full border border-linea-2 font-semibold text-texto-2 hover:text-crema" @click="pos.volverAPedido(mesa.numero)">
             Volver al pedido
           </button>
@@ -242,4 +247,7 @@ function cobrar() {
       </fieldset>
     </div>
   </div>
+  <Teleport to="body">
+    <CobroModal v-if="dividiendoCuenta && mesa.estado === 'por_pagar'" :mesa="mesa" modo-inicial="importe" @cerrar="dividiendoCuenta = false" />
+  </Teleport>
 </template>

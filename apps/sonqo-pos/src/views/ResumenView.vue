@@ -8,9 +8,11 @@ const pos = usePos()
 
 const ticketMedio = computed(() => (pos.ventasMonedaActual.length ? pos.vendidoHoy / pos.ventasMonedaActual.length : 0))
 const porMetodo = computed(() => {
-  const r = { tarjeta: 0, efectivo: 0, bizum: 0, sin_registro: 0 }
-  pos.ventasMonedaActual.forEach((v) => (r[v.metodo] += v.total))
-  return r
+  const centimos = { tarjeta: 0, efectivo: 0, bizum: 0, sin_registro: 0 }
+  for (const venta of pos.ventasMonedaActual) {
+    for (const pago of venta.pagos) centimos[pago.metodo] += Math.round(pago.importe * 100)
+  }
+  return centimos
 })
 const ocupacion = computed(() => {
   const act = pos.mesasActivas.length || 1
@@ -38,12 +40,39 @@ const actividad: Record<string, string> = {
       <div class="rounded-3xl border border-linea bg-tarjeta p-6">
         <h2 class="mb-4 font-display text-2xl uppercase">Historial de movimientos</h2>
         <ul class="divide-y divide-linea">
-          <li v-for="v in pos.ventas" :key="v.id" class="flex items-center justify-between gap-4 py-3.5">
-            <div>
-              <p class="font-semibold">Venta cerrada · Mesa {{ v.mesa }}</p>
-              <p class="text-sm text-texto-3">{{ hora(v.fecha) }} · {{ v.items }} productos · {{ etiquetaMetodo[v.metodo] }}</p>
-            </div>
-            <span class="font-display text-xl text-oro">{{ dinero(v.total, v.moneda) }}</span>
+          <li v-for="v in pos.ventas" :key="v.id" class="py-3.5">
+            <details>
+              <summary class="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-2">
+                <span>
+                  <span class="block font-semibold">Venta cerrada · Mesa {{ v.mesa }}</span>
+                  <span class="text-sm text-texto-3">{{ hora(v.fecha) }} · {{ v.items }} productos · {{ v.pagos.length > 1 ? 'Pago dividido' : etiquetaMetodo[v.pagos[0]?.metodo ?? 'sin_registro'] }}</span>
+                </span>
+                <span class="font-display text-xl text-oro">{{ dinero(v.total, v.moneda) }}</span>
+                <span class="w-full text-xs font-semibold text-brasa-claro">Detalle del pedido</span>
+              </summary>
+              <div class="mt-3 space-y-3 rounded-xl bg-noche p-3 text-sm">
+                <div v-if="v.detalle.length">
+                  <h3 class="font-semibold">Productos</h3>
+                  <ul>
+                    <li v-for="linea in v.detalle" :key="linea.producto" class="flex justify-between gap-3 py-1">
+                      <span>{{ linea.cantidad }} × {{ linea.nombre }}</span>
+                      <span class="shrink-0">{{ dinero(linea.precio * linea.cantidad, v.moneda) }}</span>
+                    </li>
+                  </ul>
+                </div>
+                <div>
+                  <h3 class="font-semibold">Pagos</h3>
+                  <ul>
+                    <li v-for="(p, i) in v.pagos" :key="i" class="flex justify-between gap-3 py-1">
+                      <span>{{ etiquetaMetodo[p.metodo] }}<template v-if="p.etiqueta && !p.etiqueta.startsWith(etiquetaMetodo[p.metodo])"> · {{ p.etiqueta }}</template>
+                        <small v-if="p.moneda_original && p.importe_original" class="block text-texto-3">Recibido en {{ p.moneda_original }} · {{ dinero(p.importe_original, p.moneda_original) }}</small>
+                      </span>
+                      <span class="shrink-0">{{ dinero(p.importe, v.moneda) }}</span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </details>
           </li>
         </ul>
         <p v-if="!pos.ventas.length" class="py-6 text-center text-texto-3">Aún no hay ventas hoy.</p>
@@ -64,8 +93,8 @@ const actividad: Record<string, string> = {
         <div class="rounded-3xl border border-linea bg-tarjeta p-6">
           <h2 class="mb-4 font-display text-2xl uppercase">Cobros por método</h2>
           <div v-for="(valor, m) in porMetodo" :key="m" class="mb-3">
-            <div class="mb-1 flex justify-between text-sm"><span>{{ etiquetaMetodo[m] }}</span><span class="font-semibold">{{ dinero(valor) }}</span></div>
-            <div class="h-2 overflow-hidden rounded-full bg-linea"><div class="h-full rounded-full bg-oro" :style="{ width: `${pos.vendidoHoy ? (valor / pos.vendidoHoy) * 100 : 0}%` }" /></div>
+            <div class="mb-1 flex justify-between text-sm"><span>{{ etiquetaMetodo[m] }}</span><span class="font-semibold">{{ dinero(valor / 100) }}</span></div>
+            <div class="h-2 overflow-hidden rounded-full bg-linea"><div class="h-full rounded-full bg-oro" :style="{ width: `${pos.vendidoHoy ? valor / pos.vendidoHoy : 0}%` }" /></div>
           </div>
         </div>
       </div>

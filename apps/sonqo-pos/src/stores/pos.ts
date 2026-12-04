@@ -17,7 +17,27 @@ export interface Mesa {
   abiertaEn?: number; comensales?: number; reserva?: Reserva; reservaBloquea: boolean
 }
 export interface ItemPedido { productoId: string; nombre: string; precio: number; cantidad: number; nota?: string }
-export interface Venta { id: string; mesa: number; total: number; metodo: MetodoPago | 'sin_registro'; fecha: number; items: number; moneda: string }
+type MetodoRegistrado = MetodoPago | 'sin_registro'
+interface PagoVenta {
+  metodo: MetodoRegistrado
+  importe: number
+  etiqueta?: string
+  recibido?: number
+  moneda_original?: string
+  importe_original?: number
+}
+export interface Pago extends Omit<PagoVenta, 'metodo' | 'etiqueta'> {
+  id: number
+  metodo: MetodoPago
+  etiqueta: string
+  cuota?: number
+  unidades?: string[]
+}
+interface LineaVenta { producto: number; nombre: string; precio: number; cantidad: number; nota?: string }
+export interface Venta {
+  id: string; mesa: number; total: number; fecha: number; items: number; moneda: string
+  pagos: PagoVenta[]; detalle: LineaVenta[]
+}
 export interface Aviso { id: number; texto: string; tipo: 'info' | 'reserva' | 'ok' | 'alerta' }
 
 interface Pedido {
@@ -30,12 +50,16 @@ interface Salon {
   mesas: (Omit<Mesa, 'estado' | 'reservaBloquea'> & { estado: Exclude<EstadoMesa, 'seleccion'>; vence: string | null })[]
   productos: { id: number; nombre: string; precio: number; categoria: string; activo: boolean; foto: string | null; orden_carta: number | null }[]
   reservas: (Omit<Reserva, 'hora' | 'origen'> & { mesa: number })[]
-  ventas: (Omit<Venta, 'fecha' | 'metodo'> & { fecha: string; metodo: MetodoPago | null })[]
+  ventas: (Omit<Venta, 'fecha' | 'pagos' | 'detalle'> & {
+    fecha: string; metodo: MetodoPago | null; pagos?: PagoVenta[] | null; detalle?: LineaVenta[]
+  })[]
   historial: { id: number; fecha: string; mesa: number | null; tipo: string }[]
   pedidos: Pedido[]
 }
 
 const errores: Record<string, string> = {
+  PAGOS_INVALIDOS: 'Revisa los importes y métodos de pago.',
+  PAGOS_NO_COINCIDEN: 'El total de los pagos debe coincidir con la cuenta.',
   ACCESO_DENEGADO: 'Esta cuenta no tiene acceso de vendedor.',
   DATOS_INVALIDOS: 'Revisa los datos de la operación.',
   CONFLICTO: 'El estado de la mesa o del pedido cambió. Vuelve a intentarlo.',
@@ -87,7 +111,13 @@ export const usePos = defineStore('pos', () => {
     }))]),
   ))
   const ventas = computed<Venta[]>(() => salon.value?.ventas.map(v => ({
-    ...v, total: v.total / 100, fecha: Date.parse(v.fecha), metodo: v.metodo ?? 'sin_registro',
+    ...v, total: v.total / 100, fecha: Date.parse(v.fecha),
+    pagos: (v.pagos ?? [{ metodo: v.metodo ?? 'sin_registro', importe: v.total }]).map(p => ({
+      ...p, importe: p.importe / 100,
+      recibido: p.recibido === undefined ? undefined : p.recibido / 100,
+      importe_original: p.importe_original === undefined ? undefined : p.importe_original / 100,
+    })),
+    detalle: (v.detalle ?? []).map(l => ({ ...l, precio: l.precio / 100 })),
   })) ?? [])
   const reservasHoy = computed(() => (salon.value?.reservas ?? [])
     .filter(r => diaMadrid.format(new Date(r.fecha)) === diaMadrid.format(ahora.value)).map(reservarVista))
@@ -171,7 +201,18 @@ export const usePos = defineStore('pos', () => {
   }
   const pedirCuenta = (n: number) => operarPedido(n, 'pedir', {}, `Cuenta solicitada · Mesa ${n}`)
   const volverAPedido = (n: number) => operarPedido(n, 'volver')
-  const cobrar = (n: number, metodo: MetodoPago) => operarPedido(n, 'cerrar', { metodo }, `Venta registrada · Mesa ${n} · ${dinero(totalMesa(n))}`)
+  async function cobrar(n: number, cobro: MetodoPago | Pago[]) {
+    const datos = typeof cobro === 'string' ? { metodo: cobro } : {
+      pagos: cobro.map(({ metodo, importe, recibido, etiqueta, moneda_original, importe_original }) => ({
+        metodo, importe: Math.round(importe * 100), etiqueta,
+        recibido: recibido === undefined ? undefined : Math.round(recibido * 100),
+        moneda_original, importe_original: importe_original === undefined ? undefined : Math.round(importe_original * 100),
+      })),
+    }
+    const cobrado = await operarPedido(n, 'cerrar', datos, `Venta registrada · Mesa ${n} · ${dinero(totalMesa(n))}`)
+    if (cobrado && seleccion.value === n) seleccion.value = null
+    return cobrado
+  }
   function liberar(n: number) {
     const actual = mesa(n)
     if (actual?.estado === 'reservada' && actual.reserva) {
@@ -238,6 +279,7 @@ export const usePos = defineStore('pos', () => {
   return {
     sesion, mesas, pedidos, productos, ventas, seleccion, avisos, ahora, conectado, ocupado,
     mesasActivas, mesa, puedeEditar, totalMesa, unidadesMesa, libres, vendidoHoy, ventasMonedaActual, enCurso, porCobrar, reservasHoy, historial,
+    moneda: computed(() => salon.value?.moneda ?? 'PEN'),
     abrirMesa, agregar, cambiarCantidad, anotar, pedirCuenta, volverAPedido, cobrar, liberar,
     guardarMesa, guardarProducto, login, logout, restaurar, desconectar, avisar,
   }

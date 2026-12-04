@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Mesa } from '~/services/mesasService'
 
-const props = defineProps<{ mesas: Mesa[]; personas: number; seleccionada: number | null; conectado: boolean; bloqueado: boolean }>()
+const props = defineProps<{ mesas: Mesa[]; personas: number; seleccionada: number | null; conectado: boolean; bloqueado: boolean; explorar?: boolean }>()
 const emit = defineEmits<{ seleccionar: [numero: number] }>()
 
 interface Vista { clases: string; etiqueta: string; deshabilitada: boolean; atenuada: boolean }
@@ -11,11 +11,13 @@ function vista(m: Mesa): Vista {
   if (props.seleccionada === m.numero) {
     return { clases: 'bg-brasa border-brasa text-white', etiqueta: 'Tu mesa', deshabilitada: false, atenuada: false }
   }
+  if (m.estado === 'en_seleccion' || (props.explorar && m.vence)) {
+    return { clases: 'bg-reservada-bg border-reservada-bd text-reservada-tx', etiqueta: 'En selección', deshabilitada: true, atenuada: false }
+  }
+  if (props.explorar) return { clases: 'bg-tarjeta border-linea-2 text-crema', etiqueta: 'Ver turnos', deshabilitada: false, atenuada: false }
   switch (m.estado) {
     case 'reservada':
       return { clases: 'bg-reservada-bg border-reservada-bd text-reservada-tx', etiqueta: 'Reservada', deshabilitada: true, atenuada: false }
-    case 'en_seleccion':
-      return { clases: 'bg-reservada-bg border-reservada-bd text-reservada-tx', etiqueta: 'En selección', deshabilitada: true, atenuada: false }
     case 'ocupada':
     case 'por_pagar':
       return { clases: 'bg-ocupada-bg border-ocupada-bd text-ocupada-tx', etiqueta: 'Ocupada', deshabilitada: true, atenuada: false }
@@ -33,16 +35,16 @@ const leyenda = [
 </script>
 
 <template>
-  <div class="min-w-0 flex-[2_1_560px] rounded-3xl border border-linea bg-noche-2 p-8 lg:sticky lg:top-28">
+  <div class="min-w-0 rounded-3xl border border-linea bg-noche-2 p-4 sm:p-8">
     <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
-      <h2 class="text-[22px] font-semibold">Salón principal</h2>
+      <h2 class="text-[22px] font-semibold">{{ explorar ? 'Elige una mesa' : 'Salón principal' }}</h2>
       <span class="flex items-center gap-2 text-[13px] text-vivo-texto">
         <span v-if="conectado" class="size-2 animate-parpadeo rounded-full bg-vivo" />
         {{ conectado ? 'En vivo · sincronizado con el salón' : 'Conectando con el salón…' }}
       </span>
     </div>
 
-    <div class="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-4">
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(118px,1fr))] sm:gap-4">
       <button
         v-for="m in mesas" :key="m.numero" type="button"
         class="flex min-h-28 cursor-pointer flex-col items-center justify-center gap-1 border-2 p-3 transition-[transform,background-color,border-color] duration-300 enabled:hover:scale-105 disabled:cursor-not-allowed"
@@ -58,7 +60,7 @@ const leyenda = [
       </button>
     </div>
 
-    <div class="mt-6 flex flex-wrap gap-5 text-[13px] text-nav">
+    <div v-if="!explorar" class="mt-6 flex flex-wrap gap-5 text-[13px] text-nav">
       <span v-for="l in leyenda" :key="l.label" class="flex items-center gap-2">
         <span class="size-3.5 rounded" :class="l.clases" />{{ l.label }}
       </span>
